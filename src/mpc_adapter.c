@@ -1359,15 +1359,20 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
     }
     else if (!strcmp(key, "group")) {
-        v = limit(v, 0, 1);
-        if (s->mpc_snap.connected && s->visible_count > TB_TRACKS) {
-            int target_page = v;
-            int target_col = target_page * TB_TRACKS + (s->native_sel_col % TB_TRACKS);
-            if (target_col >= (int)s->visible_count) target_col = (int)s->visible_count - 1;
-            s->range_active = 0;
-            native_select_visible_col(s, target_col, 1);
+        if (s->mpc_snap.connected) {
+            if (s->visible_count > 0) {
+                int max_page = ((int)s->visible_count - 1) / TB_TRACKS;
+                int target_page = limit(v, 0, max_page);
+                int target_col = target_page * TB_TRACKS + (s->native_sel_col % TB_TRACKS);
+                if (target_col >= (int)s->visible_count) target_col = (int)s->visible_count - 1;
+                s->range_active = 0;
+                native_select_visible_col(s, target_col, 1);
+            } else {
+                s->changed |= CHANGED_ALL;
+            }
             return;
         }
+        v = limit(v, 0, 1);
         if (p->selected_track / 4 != v) {
             s->range_active = 0;
             int page = p->page;
@@ -1906,17 +1911,18 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "follow")) return snprintf(buf, n, "%d", p->follow);
     if (!strcmp(key, "view")) return snprintf(buf, n, "%d", s->view_mode);
     if (!strcmp(key, "group")) {
-        if (s->mpc_snap.connected && s->visible_count > TB_TRACKS)
+        if (s->mpc_snap.connected)
             return snprintf(buf, n, "%d", s->col_scroll / TB_TRACKS);
         return snprintf(buf, n, "%d", p->selected_track / 4);
     }
     if (!strcmp(key, "group_display")) {
-        if (s->mpc_snap.connected && s->visible_count > TB_TRACKS) {
+        if (s->mpc_snap.connected) {
+            if (s->visible_count == 0) return snprintf(buf, n, "---");
             int end_col = s->col_scroll + TB_TRACKS;
             if (end_col > (int)s->visible_count) end_col = (int)s->visible_count;
-            return snprintf(buf, n, "TRACKS %d-%d", s->col_scroll + 1, end_col);
+            return snprintf(buf, n, "%d-%d", s->col_scroll + 1, end_col);
         }
-        return snprintf(buf, n, "%s", p->selected_track < 4 ? "TRACKS 1-4" : "TRACKS 5-8");
+        return snprintf(buf, n, "%s", p->selected_track < 4 ? "1-4" : "5-8");
     }
     if (!strcmp(key, "pattern")) return snprintf(buf, n, "%d", s->engine.active_slot + 1);
     if (!strcmp(key, "pattern_display")) return snprintf(buf, n, "%d / %d", s->engine.active_slot + 1, TB_PATTERNS);

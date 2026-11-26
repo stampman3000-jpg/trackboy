@@ -48,7 +48,7 @@ params += [
     {"key": "page", "name": "Rows", "min": 0, "max": 3, "default": 0, "display": "int", "dynamic_display": True},
     {"key": "follow", "name": "Follow", "options": ["Off", "On"], "default": "Off"},
     {"key": "view", "name": "Tracks", "options": ["Eight", "Four"], "default": "Eight"},
-    {"key": "group", "name": "Track Group", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
+    {"key": "group", "name": "Track Group", "min": 0, "max": 3, "default": 0, "display": "int", "dynamic_display": True},
     {"key": "track_select", "name": "Selected Track", "min": 1, "max": 8, "default": 1, "display": "int"},
 ]
 for target in ("length", "division", "default_vel", "default_gate", "bend_range", "page", "group", "track_select"):
@@ -257,14 +257,16 @@ def grid_tab():
                                   (524, 155, "CLEAR TRACK", "clear_track")):
         layout.append(f'button cx={x} cy=652 w={width} h=42 label="{label}" key={key} when=screen_mode:Grid')
     layout.extend([
-        'text cx=678 cy=620 label="ENTRY" size=1.1 color=a6abb8',
-        'enum_h cx=678 cy=652 sw=66 sh=42 key=advance_mode label="" when=screen_mode:Grid',
-        'text cx=817 cy=620 label="BY" size=1.1 color=a6abb8',
-        'stepper cx=817 cy=652 w=115 h=36 label="" key=advance_by tsize=19 tcolor=edf0f7 when=screen_mode:Grid',
-        'text cx=971 cy=620 label="ROWS" size=1.1 color=a6abb8',
-        'stepper cx=971 cy=652 w=170 h=36 label="" key=page tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
-        'text cx=1170 cy=620 label="PATTERN" size=1.1 color=a6abb8',
-        'stepper cx=1170 cy=652 w=180 h=36 label="" key=pattern tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=670 cy=620 label="ENTRY" size=1.1 color=a6abb8',
+        'enum_h cx=670 cy=652 sw=60 sh=42 key=advance_mode label="" when=screen_mode:Grid',
+        'text cx=795 cy=620 label="BY" size=1.1 color=a6abb8',
+        'stepper cx=795 cy=652 w=110 h=36 label="" key=advance_by tsize=19 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=920 cy=620 label="ROWS" size=1.1 color=a6abb8',
+        'stepper cx=920 cy=652 w=128 h=36 label="" key=page tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=1056 cy=620 label="TRACKS" size=1.1 color=a6abb8',
+        'stepper cx=1056 cy=652 w=132 h=36 label="" key=group tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=1194 cy=620 label="PATTERN" size=1.1 color=a6abb8',
+        'stepper cx=1194 cy=652 w=132 h=36 label="" key=pattern tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
     ])
     grid_popups()
     keys = ["pitch", "velocity", "gate", "timing", "length", "division", "channel", "destination",

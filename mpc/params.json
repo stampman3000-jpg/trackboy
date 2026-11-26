@@ -913,7 +913,7 @@
     "key": "group",
     "name": "Track Group",
     "min": 0,
-    "max": 1,
+    "max": 3,
     "default": 0,
     "display": "int",
     "dynamic_display": true

@@ -1240,12 +1240,24 @@ int main(void) {
         display(fx, "selected", text); CHECK(!strcmp(text, "Lead  ROW 05"));
         display(fx, "port_status", text); CHECK(strstr(text, "1-8/10") != NULL);
 
-        /* Navigate onto page 2 (tracks 9-10: Hype PLG, Breaks DRM) */
-        fx->setParameter(fx, param("group"), 1.0f);
+        /* Navigate onto page 2 using the on-screen TRACKS stepper arrows (group_next / group_prev) */
+        display(fx, "group", text); CHECK(!strcmp(text, "1-8"));
+        fx->setParameter(fx, param("group_next"), 1.0f);
+        fx->setParameter(fx, param("group_next"), 0.0f);
+        display(fx, "group", text); CHECK(!strcmp(text, "9-10"));
         display(fx, "head_1", text); CHECK(!strcmp(text, "Hype PLG"));
         display(fx, "head_2", text); CHECK(!strcmp(text, "Breaks DRM"));
         display(fx, "head_3", text); CHECK(text[0] == '\0');
         display(fx, "port_status", text); CHECK(strstr(text, "9-10/10") != NULL);
+        /* Stepping back with group_prev returns to page 1, then group_next goes back to page 2 */
+        fx->setParameter(fx, param("group_prev"), 1.0f);
+        fx->setParameter(fx, param("group_prev"), 0.0f);
+        display(fx, "group", text); CHECK(!strcmp(text, "1-8"));
+        display(fx, "head_1", text); CHECK(!strcmp(text, "Drums DRM"));
+        { struct timespec d = {0, 260000000}; nanosleep(&d, NULL); }
+        fx->setParameter(fx, param("group_next"), 1.0f);
+        fx->setParameter(fx, param("group_next"), 0.0f);
+        display(fx, "group", text); CHECK(!strcmp(text, "9-10"));
 
         /* Persist per-project view state: destroy & recreate on same project restores page 2! */
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);

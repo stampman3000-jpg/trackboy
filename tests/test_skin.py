@@ -22,7 +22,7 @@ for name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK'):
     buttons = [c for c in page if c['componentData'].get('name') == name and
                grid_mode in c['bounds']['additionalInvalidatingHandles']]
     assert len(buttons) == 1 and buttons[0]['bounds']['acceptsHWFocus'] == 'No'
-for key in ('destination', 'channel', 'advance_by', 'page', 'pattern'):
+for key in ('destination', 'channel', 'advance_by', 'page', 'group', 'pattern'):
     for control in (key, f'{key}_prev', f'{key}_next'):
         hits = [c for c in page if grid_mode in c['bounds']['additionalInvalidatingHandles'] and
                 any(m['value'] == f'Parameter {params[control]}' for m in c['handle remapping']['map'])]

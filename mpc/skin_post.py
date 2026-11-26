@@ -255,10 +255,10 @@ def _render_grid_faceplate(widgets):
             draw.line((sx - 4, 468 * SS, sx - 4, 516 * SS), fill='#1e212a', width=2)
 
     # 3. Edit deck (bottom-left) & Entry/Pattern deck (bottom-right)
-    _draw_card(draw, 16, 526, 578, 596, fill='#111216')
-    draw.line((410 * SS, 535 * SS, 410 * SS, 588 * SS), fill='#252832', width=2)
-    _draw_card(draw, 586, 526, 1264, 596, fill='#111216')
-    draw.line((750 * SS, 535 * SS, 750 * SS, 588 * SS), fill='#252832', width=2)
+    _draw_card(draw, 16, 526, 604, 596, fill='#111216')
+    draw.line((442 * SS, 535 * SS, 442 * SS, 588 * SS), fill='#252832', width=2)
+    _draw_card(draw, 608, 526, 1264, 596, fill='#111216')
+    draw.line((735 * SS, 535 * SS, 735 * SS, 588 * SS), fill='#252832', width=2)
 
     # Bottom engraved rail (y = 600..627)
     draw.rectangle((4, 600 * SS, 1280 * SS - 5, 628 * SS - 5), fill='#0e0f13')
