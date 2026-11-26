@@ -292,124 +292,6 @@ def _render_grid_faceplate(widgets):
     return base.convert('RGB').resize((1280, 628), Image.Resampling.LANCZOS)
 
 
-def _render_pattern_faceplate(widgets):
-    """Build the 1280x628 PATTERN carbon-black hardware faceplate using 2x supersampling."""
-    base, draw = _make_chassis(1280, 628, seed=202, rail_top=True, rail_bot=True, bolts=True)
-
-    # Top title banner
-    _draw_stripes(draw, 44 * SS, 36 * SS, height=16 * SS)
-    draw.text((640 * SS, 44 * SS), 'PATTERN TRANSITIONS', fill='#f2f4f8', font=font(20 * SS, bold=True), anchor='mm')
-    draw.text((1236 * SS, 44 * SS), 'LIVE MORPH ENGINE', fill='#878c9c', font=font(11.5 * SS, bold=True), anchor='rm')
-    draw.line((34 * SS, 70 * SS, 1246 * SS, 70 * SS), fill='#2c2f38', width=2)
-
-    # Card 1: Routing & Seed
-    _draw_card(draw, 34, 82, 1246, 206, title='Pattern Routing & Seed', accent='orchid')
-    # Signal chevron between Current and Target pattern
-    draw.line((405 * SS, 159 * SS, 470 * SS, 159 * SS), fill='#5bc8af', width=3)
-    draw.polygon(((464 * SS, 152 * SS), (480 * SS, 159 * SS), (464 * SS, 166 * SS)), fill='#5bc8af')
-    draw.line((835 * SS, 114 * SS, 835 * SS, 196 * SS), fill='#242730', width=2)
-
-    # Card 2: When & Morph window
-    _draw_card(draw, 34, 208, 1246, 308, title='Launch Timing & Morph Window', accent='amber', compact=True)
-    draw.line((695 * SS, 232 * SS, 695 * SS, 298 * SS), fill='#242730', width=2)
-
-    # Card 3: VFD Live Status
-    _draw_card(draw, 34, 314, 1246, 380, fill='#121317')
-    _draw_vfd_glass(draw, 250, 324, 1030, 370, accent='#5bc8af', scanlines=True)
-
-    # Card 4: Action bay
-    _draw_card(draw, 34, 386, 1246, 490, title='Transition Actions', accent='teal', compact=True)
-
-    # Card 5: Bottom engineering legend
-    _draw_card(draw, 34, 496, 1246, 594, fill='#101115')
-
-    for kind, field in widgets:
-        if kind == 'text':
-            if field['label'] == 'PATTERN TRANSITIONS':
-                continue
-            x = int(field['cx']) * SS
-            y = (int(field['cy']) - 86) * SS
-            size = round((10 + float(field.get('size', '1.2')) * 3) * SS)
-            draw.text((x, y), field['label'], fill='#' + field.get('color', 'a6abb8'), font=font(size), anchor='mm')
-        elif kind in ('stepper', 'readout'):
-            if field['key'] == 'launch_status':
-                continue
-            x = int(field['cx']) - int(field['w']) // 2
-            y = int(field['cy']) - 86 - int(field['h']) // 2
-            _well(draw, x, y, int(field['w']), int(field['h']), scanlines=True, stepper_cap=(kind == 'stepper'))
-
-    return base.convert('RGB').resize((1280, 628), Image.Resampling.LANCZOS)
-
-
-def _render_rules_faceplate(widgets, active_view=None):
-    """Build the 2x canvas for RULES faceplate; optionally includes widgets for a rule_view."""
-    base, draw = _make_chassis(1280, 628, seed=118, rail_top=False, rail_bot=False, bolts=True)
-
-    # Header bar
-    _draw_stripes(draw, 34 * SS, 14 * SS, height=13 * SS)
-    draw.text((70 * SS, 20 * SS), 'RELATIONSHIPS', fill='#f2f4f8', font=font(18 * SS, bold=True), anchor='lm')
-    draw.text((1245 * SS, 20 * SS), 'GLOBAL ACROSS PATTERNS', fill='#8e93a2', font=font(11.5 * SS, bold=True), anchor='rm')
-    draw.line((32 * SS, 35 * SS, 1248 * SS, 35 * SS), fill='#2e313b', width=2)
-
-    # Rule slot table frame
-    _draw_card(draw, 32, 40, 1248, 270, fill='#101115')
-    draw.rectangle((34 * SS, 42 * SS, 1246 * SS, 65 * SS), fill='#181a21')
-    draw.line((34 * SS, 65 * SS, 1246 * SS, 65 * SS), fill='#2e323d', width=2)
-    for index, label in enumerate(('RULE', 'ROUTE', 'ACTION', 'EVERY', 'DURATION')):
-        draw.text(((46 + index * 242) * SS, 54 * SS), label, fill='#d4d8e2', font=font(11 * SS, bold=True), anchor='lm')
-
-    # Live Telemetry / Source -> Target Flow Card
-    _draw_card(draw, 32, 276, 1248, 382, fill='#121317')
-    draw.line((368 * SS, 288 * SS, 368 * SS, 370 * SS), fill='#262933', width=2)
-    draw.line((988 * SS, 288 * SS, 988 * SS, 370 * SS), fill='#262933', width=2)
-
-    # Tapered gradient-like Source -> Target arrow
-    draw.line((195 * SS, 331 * SS, 222 * SS, 331 * SS), fill='#93d2b3', width=4)
-    draw.polygon(((215 * SS, 324 * SS), (227 * SS, 331 * SS), (215 * SS, 338 * SS)), fill='#e9a94f')
-
-    for bx, label, fill, edge, ink in (
-        (132, 'SOURCE', '#0d1d19', '#5bc8af', '#85e8d0'),
-        (288, 'TARGET', '#1f180f', '#e9a94f', '#f7ca7c'),
-    ):
-        draw.rounded_rectangle(((bx - 60) * SS, 294 * SS, (bx + 60) * SS, 366 * SS),
-                               radius=5 * SS, fill=fill, outline=edge, width=2)
-        draw.line(((bx - 56) * SS, 296 * SS, (bx + 56) * SS, 296 * SS), fill=ink, width=2)
-        draw.rounded_rectangle(((bx - 50) * SS, 312 * SS, (bx + 50) * SS, 349 * SS),
-                               radius=4 * SS, fill='#060709', outline='#23262e', width=2)
-        draw.ellipse(((bx - 52) * SS, 300 * SS, (bx - 45) * SS, 307 * SS), fill=edge)
-        draw.text((bx * SS, 357 * SS), label, fill=ink, font=font(10.5 * SS, bold=True), anchor='mm')
-
-    # Smoked glass center telemetry readout bay & right playback lamp pocket
-    _draw_vfd_glass(draw, 376, 286, 980, 372, accent='#b78ce6', scanlines=True)
-    _draw_vfd_glass(draw, 996, 286, 1240, 372, accent='#e9a94f', scanlines=False)
-    draw.text((1116 * SS, 303 * SS), 'PLAYBACK', fill='#d0d4df', font=font(11.5 * SS, bold=True), anchor='mm')
-    draw.ellipse((1102 * SS, 318 * SS, 1130 * SS, 346 * SS), fill='#090a0d', outline='#303440', width=2)
-
-    # Bottom Rule Editor Deck
-    _draw_card(draw, 32, 388, 1248, 608, fill='#121317')
-    draw.rectangle((34 * SS, 390 * SS, 1246 * SS, 460 * SS), fill='#181a21')
-    draw.line((34 * SS, 460 * SS, 1246 * SS, 460 * SS), fill='#2c2f3a', width=2)
-
-    # Always-visible widgets + non-gated active_view widgets
-    wanted = {None} if active_view is None else {None, f'rule_view:{active_view}'}
-    for kind, field in widgets:
-        if field.get('when') not in wanted:
-            continue
-        if kind == 'text':
-            if 'gate' in field:
-                continue
-            x = int(field['cx']) * SS
-            y = (int(field['cy']) - 86) * SS
-            size = round((10 + float(field.get('size', '1.4')) * 3) * SS)
-            draw.text((x, y), field['label'], fill='#' + field.get('color', 'a6abb8'), font=font(size), anchor='mm')
-        elif kind == 'stepper':
-            x = int(field['cx']) - int(field['w']) // 2
-            y = int(field['cy']) - 86 - int(field['h']) // 2
-            _well(draw, x, y, int(field['w']), int(field['h']), scanlines=True, stepper_cap=True)
-
-    return base.convert('RGB').resize((1280, 628), Image.Resampling.LANCZOS)
-
-
 def _paint_popup(frame, mode, widgets, x0, y0, w, h):
     """Render 2x-supersampled carbon-black Step dock or Track/Tools inspector panel."""
     base, draw = _make_chassis(w, h, seed=179, top_col=(26, 27, 32), bot_col=(13, 14, 18),
@@ -619,9 +501,7 @@ for path in skin.glob('sh_tile_*x*_*.png'):
 if count < 4:
     raise SystemExit('Missing tracker tiles')
 
-rules_index = tab_names.index('RULES') if 'RULES' in tab_names else None
 grid_index = tab_names.index('GRID') if 'GRID' in tab_names else None
-pattern_index = tab_names.index('PATTERN') if 'PATTERN' in tab_names else None
 grid_bg = None
 
 for number, widgets in enumerate(layout):
@@ -629,10 +509,6 @@ for number, widgets in enumerate(layout):
     if number == grid_index:
         grid_bg = _render_grid_faceplate(widgets)
         grid_bg.save(path)
-    elif number == pattern_index:
-        _render_pattern_faceplate(widgets).save(path)
-    elif number == rules_index:
-        continue  # rendered after defs parse below
     else:
         with Image.open(path) as source:
             im = source.convert('RGB')
@@ -651,117 +527,6 @@ def visibility(spec):
     index = int(value) if value.isdecimal() else options.index(value)
     return f'IndexedEnabling/{index}/{len(options)}/Parameter {params[name]}'
 
-
-def apply_gates(page, widgets):
-    bindings = {}
-    for kind, field in widgets:
-        if kind != 'stepper' or 'gate' not in field:
-            continue
-        for suffix in ('', '_prev', '_next'):
-            bindings[(visibility(field['when']), params[field['key'] + suffix])] = visibility(field['gate'])
-    for part in page:
-        handles = part['bounds']['additionalInvalidatingHandles']
-        data = next((m['value'] for m in part['handle remapping']['map'] if m['key'] == 'Data'), '')
-        if len(handles) == 1 and data.startswith('Parameter '):
-            gate = bindings.get((handles[0], int(data.split()[-1])))
-            if gate:
-                handles[:] = [gate]
-
-
-def add_gated_art(page, widgets, well_index=None):
-    for kind, field in widgets:
-        if 'gate' not in field or kind != 'text':
-            continue
-        label = field['label']
-        size = round(10 + float(field['size']) * 3)
-        color = field['color']
-        tf = font(size * SS)
-        w = round(tf.getlength(label) / SS) + 8
-        h = size + 6
-        file = f'tb_caption_{re.sub(r"[^a-z]+", "_", label.lower())}_{size}_{color}.png'
-        im = Image.new('RGBA', (w * SS, h * SS), (0, 0, 0, 0))
-        ImageDraw.Draw(im).text((w * SS / 2, h * SS / 2), label, font=tf, fill='#' + color, anchor='mm')
-        im.resize((w, h), Image.Resampling.LANCZOS).save(skin / file)
-        x, y = int(field['cx']) - w // 2, int(field['cy']) - 86 - h // 2
-        page.append({
-            'version': 2,
-            'bounds': {'version': 2, 'boundsType': 'Absolute', 'bounds': f'{x} {y} {w} {h}',
-                       'acceptsHWFocus': 'No', 'whenVisible': 'Always', 'showWhenDataModelInvalid': 'Show',
-                       'additionalInvalidatingHandles': [visibility(field['gate'])]},
-            'handle remapping': {'version': 1, 'map': []},
-            'componentData': {'version': 1, 'name': label, 'type': 'Image',
-                              'data': {'version': 2, 'imageType': 'Regular', 'colour': '0', 'image': file}},
-        })
-
-
-if 'RULES|RULES' in defs and rules_index is not None:
-    page = defs['RULES|RULES']['componentsData']
-    views = ('Rule', 'When', 'Range')
-    apply_gates(page, layout[rules_index])
-    _render_rules_faceplate(layout[rules_index]).save(skin / f'sh_bg_{rules_index}.png')
-
-    tile = next(c for c in page if c['componentData']['name'] == 'ruleline 1')
-    button = next(p['componentData']['data'] for p in defs[tile['componentData']['type']]['componentsData']
-                  if p['componentData']['type'] == 'Button')
-    for state in ('on', 'off'):
-        image_path = skin / button[f'{state}Image']
-        with Image.open(image_path) as source:
-            rw, rh = source.size
-        row = Image.new('RGB', (rw, rh), '#5a3b82' if state == 'on' else '#13151b')
-        d = ImageDraw.Draw(row)
-        d.line((0, 0, rw - 1, 0), fill='#dfc2ff' if state == 'on' else '#1e212a')
-        d.line((0, rh - 1, rw - 1, rh - 1), fill='#966ec9' if state == 'on' else '#0b0c10')
-        row.save(image_path)
-
-    rendered_views = {v: _render_rules_faceplate(layout[rules_index], active_view=v) for v in views}
-    for component in page:
-        cd = component['componentData']
-        if cd.get('type') != 'Image' or cd.get('name') != 'Mode':
-            continue
-        match = next((re.fullmatch(r'IndexedEnabling/(\d+)/3/Parameter (\d+)', h)
-                      for h in component['bounds']['additionalInvalidatingHandles']
-                      if re.fullmatch(r'IndexedEnabling/(\d+)/3/Parameter (\d+)', h)), None)
-        if not match or int(match[2]) != params['rule_view']:
-            continue
-        mode = int(match[1])
-        x0, y0, mw, mh = map(int, component['bounds']['bounds'].split())
-        rendered_views[views[mode]].crop((x0, y0, x0 + mw, y0 + mh)).save(skin / cd['data']['image'])
-    add_gated_art(page, layout[rules_index])
-
-    for key, labels in (('rule_view', ('RULE', 'WHEN', 'RANGE')), ('rule_enabled', ('OFF', 'ON'))):
-        for index, label in enumerate(labels):
-            accent = '#5bc8af' if label in ('ON', 'WHEN') else '#e9a94f' if label == 'RANGE' else '#b78ce6'
-            for state in ('off', 'on'):
-                path = skin / f'sh_seg_{key}_{index}_{state}.png'
-                if not path.exists():
-                    continue
-                with Image.open(path) as original:
-                    sw, sh = original.size
-                _draw_segment(sw, sh, label, active=(state == 'on'), accent=accent).save(path)
-
-    lamp_file = 'tb_rule_lamp.png'
-    lamp_size = 22
-    lamp_cols = ('#2e323d', '#b995d1', '#e9a94f', '#6be8c4', '#eb7988')
-    L = lamp_size * SS
-    lamp = Image.new('RGBA', (L, L * len(lamp_cols)), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(lamp)
-    for i, col in enumerate(lamp_cols):
-        yy = i * L
-        ld.ellipse((2, yy + 2, L - 3, yy + L - 3), fill='#14161c', outline='#3c404d', width=2)
-        ld.ellipse((7, yy + 7, L - 8, yy + L - 8), fill=col)
-        if i:
-            ld.ellipse((11, yy + 10, 21, yy + 16), fill='#f4f6f8')
-    lamp.resize((lamp_size, lamp_size * len(lamp_cols)), Image.Resampling.LANCZOS).save(skin / lamp_file)
-    page.append({
-        'version': 2,
-        'bounds': {'version': 1, 'boundsType': 'Absolute', 'bounds': '1105 321 22 22',
-                   'acceptsHWFocus': 'No', 'whenVisible': 'Always', 'showWhenDataModelInvalid': 'Show',
-                   'additionalInvalidatingHandles': []},
-        'handle remapping': {'version': 1, 'map': []},
-        'componentData': {'version': 1, 'name': 'Rule lamp', 'type': 'Image',
-                          'data': {'version': 2, 'imageType': 'FilmStrip', 'colour': '0', 'image': lamp_file,
-                                   'numFrames': len(lamp_cols), 'handleName': f'Parameter {params["rule_lamp"]}'}},
-    })
 
 # Mark every fourth row, then separate passive artwork/text from touch & focus targets.
 beat_variants = {}
@@ -966,7 +731,7 @@ button_labels = {
 }
 for key, label in button_labels:
     slug = ''.join(c if c.isalnum() else '_' for c in label).strip('_') or 'x'
-    variant = 'teal' if key in ('eu_generate', 'launch_go') else 'danger' if key in ('clear_track', 'defaults') else 'neutral'
+    variant = 'teal' if key == 'eu_generate' else 'danger' if key in ('clear_track', 'defaults') else 'neutral'
     for image in skin.glob(f'sh_btn_{key}_{slug}_*.png'):
         if not (image.stem.endswith('_on') or image.stem.endswith('_off')):
             continue
@@ -979,11 +744,9 @@ seg_labels = {
     'advance_mode': ('HOLD', 'ADVANCE'),
     'key_scope': ('TRACK', 'GLOBAL'),
     'velocity_mode': ('REC', 'SCALE', 'FIXED'),
-    'launch_mode': ('INSTANT', 'END BAR', 'MORPH'),
-    'launch_bars': ('1', '2', '4', '8'),
 }
 for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_scope', 'input_scale',
-                             'velocity_mode', 'launch_mode', 'launch_bars', 'track_page')
+                             'velocity_mode', 'track_page')
               for p in skin.glob(f'sh_seg_{name}_*.png')]:
     if not (image.stem.endswith('_on') or image.stem.endswith('_off')):
         continue
@@ -996,8 +759,8 @@ for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_
     name, idx = match[1], int(match[2])
     labels = seg_labels.get(name, ('OFF', 'ON'))
     label = labels[idx] if idx < len(labels) else ('ON' if idx else 'OFF')
-    accent = ('#5bc8af' if label in ('ON', 'GLOBAL', 'ADVANCE', 'END BAR', '2', '4', '8') else
-              '#e9a94f' if label in ('SCALE', 'FIXED', 'MORPH') else '#b78ce6')
+    accent = ('#5bc8af' if label in ('ON', 'GLOBAL', 'ADVANCE') else
+              '#e9a94f' if label in ('SCALE', 'FIXED') else '#b78ce6')
     _draw_segment(sw, sh, label, active=active, accent=accent).save(image)
 
 for image in skin.glob('sh_arrow_*.png'):

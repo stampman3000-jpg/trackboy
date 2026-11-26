@@ -14,7 +14,7 @@
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
 #define TB_MPC_EXT_WRITE_Q      32  /* async write FIFO slots */
 
-typedef struct {
+typedef struct TbMpcRawNote {
     int64_t tick;
     int64_t length;
     uint8_t note;
@@ -29,7 +29,7 @@ typedef enum {
     TB_MPC_OP_REPLACE_CLIP = 4
 } TbMpcOpKind;
 
-typedef struct {
+typedef struct TbMpcWriteOp {
     TbMpcOpKind  kind;
     uint32_t     col;
     uint32_t     row;
@@ -44,7 +44,7 @@ typedef struct {
     TbMpcRawNote *batch;       /* heap-owned by queue, freed after exec/close */
 } TbMpcWriteOp;
 
-typedef struct {
+typedef struct TbMpcVoice {
     int16_t note;       /* 0..127 or -1 (rest) */
     uint8_t velocity;   /* 1..127 (0 if rest) */
     uint8_t gate;       /* 1..200 percent of a 16th step */
@@ -54,12 +54,12 @@ typedef struct {
     int16_t tick_off;   /* exact signed sub-step offset in ticks (-120..+119) */
 } TbMpcVoice;
 
-typedef struct {
+typedef struct TbMpcCell {
     uint8_t    count; /* 0..TB_MPC_EXT_MAX_VOICES */
     TbMpcVoice voice[TB_MPC_EXT_MAX_VOICES];
 } TbMpcCell;
 
-typedef struct {
+typedef struct TbMpcLane {
     int      valid;          /* 1 if mapped to an MPC track */
     uint32_t mpc_col;        /* MPC MpcClipLanes column index (0-based) */
     uint8_t  has_clip;       /* 1 if a native clip exists at (mpc_col, row) */
@@ -72,13 +72,13 @@ typedef struct {
     TbMpcCell step[TB_MPC_EXT_MAX_STEPS];
 } TbMpcLane;
 
-typedef struct {
+typedef struct TbMpcSelfNote {
     int64_t tick;
     uint8_t note;
     uint8_t vel;
 } TbMpcSelfNote;
 
-typedef struct {
+typedef struct TbMpcExtSnap {
     int      connected;     /* 1 if /run/mpc-ext.sock answered HELLO ready=1 */
     uint32_t proto;         /* bridge protocol version (1 or 2) */
     uint32_t epoch;         /* project epoch (bumps on project load/new) */
@@ -97,7 +97,7 @@ typedef struct {
     TbMpcLane lane[TB_MPC_EXT_MAX_COLS];
 } TbMpcExtSnap;
 
-typedef struct {
+typedef struct TbMpcExt {
     pthread_mutex_t lock;
     pthread_mutex_t q_lock;
     pthread_cond_t  wake_cond;

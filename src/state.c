@@ -187,8 +187,10 @@ static size_t save_legacy(const TbEngine *e, char *out, size_t cap, int force_ba
     if (!e || !out) return 0;
     int has_route = 0, has_music = e->pattern.swing != 50, has_roll = 0, has_anchors = 0;
     int has_global = e->pattern.global_key_initialized || e->pattern.input_scale, has_velocity = 0;
-    int has_launch = e->launch_mode || e->launch_bars || e->launch_seed != 1 || e->launch_target != 1;
-    if (e->launch_mode > 2 || e->launch_bars > 3 || !e->launch_seed || e->launch_target >= TB_PATTERNS) return 0;
+    uint8_t extra4[4] = {0, 0, 1, 1};
+    int has_launch = (e->ext_hooks && e->ext_hooks->save_extra)
+        ? e->ext_hooks->save_extra(e, extra4) : 0;
+    if (has_launch < 0) return 0;
     if (e->pattern.global_key > 1 || e->pattern.global_key_initialized > 1 ||
         e->pattern.input_scale > 1 ||
         e->pattern.global_scale >= TB_SCALES || e->pattern.global_root >= 12 || e->pattern.global_origin >= 12 ||
@@ -268,8 +270,7 @@ static size_t save_legacy(const TbEngine *e, char *out, size_t cap, int force_ba
         }
     }
     if (has_launch) {
-        unsigned values[4] = {e->launch_mode, e->launch_bars, e->launch_seed, e->launch_target};
-        for (int i = 0; i < 4; ++i) { out[n++] = HEX[values[i] >> 4]; out[n++] = HEX[values[i] & 15]; }
+        for (int i = 0; i < 4; ++i) { out[n++] = HEX[extra4[i] >> 4]; out[n++] = HEX[extra4[i] & 15]; }
     }
     uint32_t crc = crc32((const uint8_t *)out, n);
     for (int i = 7; i >= 0; --i) out[n++] = HEX[(crc >> (i * 4)) & 15];
@@ -279,20 +280,11 @@ static size_t save_legacy(const TbEngine *e, char *out, size_t cap, int force_ba
 
 size_t tb_save(const TbEngine *e, char *out, size_t cap) {
     if (!e || !out) return 0;
-    char rule_text[TB_REL_BANK_CAP], default_text[TB_REL_BANK_CAP];
-    TbRelBank defaults; tb_rel_bank_init(&defaults);
-    size_t rules_len = tb_rel_bank_save(&e->relationships.desired, rule_text, sizeof rule_text);
-    if (!rules_len || !tb_rel_bank_save(&defaults, default_text, sizeof default_text)) return 0;
-    if (!strcmp(rule_text, default_text)) return save_legacy(e, out, cap, 0);
-    /* TBE wraps an otherwise unchanged, independently checked legacy state. */
-    if (cap <= 9 + rules_len) return 0;
-    size_t legacy_len = save_legacy(e, out + 9, cap - 9 - rules_len, 1);
-    if (!legacy_len || legacy_len > 0xffff || 9 + legacy_len + rules_len + 1 > cap) return 0;
-    memcpy(out, "TBE:", 4);
-    for (int i = 0; i < 4; ++i) out[4+i] = HEX[(legacy_len >> ((3-i)*4)) & 15];
-    out[8] = ':';
-    memcpy(out + 9 + legacy_len, rule_text, rules_len + 1);
-    return 9 + legacy_len + rules_len;
+    if (e->ext_hooks && e->ext_hooks->save_ext) {
+        size_t ext_len = e->ext_hooks->save_ext(e, out, cap, save_legacy);
+        if (ext_len > 0) return ext_len;
+    }
+    return save_legacy(e, out, cap, 0);
 }
 
 static int unhex(char c) {
@@ -408,37 +400,32 @@ static int load_legacy(TbEngine *e, const char *text, size_t text_len) {
     tb_stop(e);
     memcpy(e->slots, patterns, sizeof patterns);
     e->pattern = patterns[active]; e->active_slot = (uint8_t)active; e->slot_used = (uint8_t)used;
-    e->launch_mode = (uint8_t)launch_mode; e->launch_bars = (uint8_t)launch_bars;
-    e->launch_seed = (uint8_t)launch_seed; e->launch_target = (uint8_t)launch_target;
     e->suspended = 1;
     e->undo_head = e->undo_count = e->redo_head = e->redo_count = 0;
     e->have_step = e->have_track = e->have_pattern = e->copied_range_count = 0;
+    if (e->ext_hooks && e->ext_hooks->on_load_legacy) {
+        uint8_t extra4[4] = {(uint8_t)launch_mode, (uint8_t)launch_bars, (uint8_t)launch_seed, (uint8_t)launch_target};
+        e->ext_hooks->on_load_legacy(e, version == 13, extra4);
+    }
     return 1;
 }
 
 int tb_load(TbEngine *e, const char *text) {
     if (!e || !text) return 0;
     size_t len = strlen(text);
-    if (strncmp(text, "TBE:", 4)) {
-        if (!load_legacy(e, text, len)) return 0;
-        tb_rel_runtime_init(&e->relationships, NULL);
-        return 1;
+    if (e->ext_hooks && e->ext_hooks->load_ext) {
+        int handled = e->ext_hooks->load_ext(e, text, len, load_legacy);
+        if (handled >= 0) return handled;
     }
-    if (len < 9 || text[8] != ':') return 0;
-    size_t legacy_len = 0;
-    for (int i = 0; i < 4; ++i) {
-        int v = unhex(text[4+i]); if (v < 0) return 0;
-        legacy_len = (legacy_len << 4) | (unsigned)v;
+    if (!strncmp(text, "TBE:", 4)) {
+        if (len < 9 || text[8] != ':') return 0;
+        size_t legacy_len = 0;
+        for (int i = 0; i < 4; ++i) {
+            int v = unhex(text[4 + i]); if (v < 0) return 0;
+            legacy_len = (legacy_len << 4) | (unsigned)v;
+        }
+        if (9 + legacy_len > len || legacy_len < 4) return 0;
+        return load_legacy(e, text + 9, legacy_len);
     }
-    if (len != 9 + legacy_len + TB_REL_BANK_CAP - 1) return 0;
-    TbRelBank next;
-    if (!tb_rel_bank_load(&next, text + 9 + legacy_len)) return 0;
-    /* A single-pattern legacy payload needs a temporary terminator; TBE is
-     * deliberately required to wrap a full bank, whose length is explicit. */
-    if (legacy_len < 4 || (strncmp(text + 9, "TB5:", 4) && strncmp(text + 9, "TB6:", 4) &&
-        strncmp(text + 9, "TB8:", 4) && strncmp(text + 9, "TB9:", 4) &&
-        strncmp(text + 9, "TBB:", 4) && strncmp(text + 9, "TBC:", 4) && strncmp(text + 9, "TBD:", 4))) return 0;
-    if (!load_legacy(e, text + 9, legacy_len)) return 0;
-    tb_rel_runtime_init(&e->relationships, &next);
-    return 1;
+    return load_legacy(e, text, len);
 }

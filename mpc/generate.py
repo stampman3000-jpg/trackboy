@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Stable VST parameter indices and a compact tracker skin for the MPC One."""
 import json
-import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PUBLIC = os.environ.get("TRACKERBOY_PUBLIC", "0") in ("1", "true", "TRUE", "yes")
 
 # Existing keys stay in their original order: MPC automation binds by index.
 params = [
@@ -130,81 +128,9 @@ params += [
 for target in ("velocity_scale", "velocity_fixed"):
     arrows(target)
 params += [
-    {"key": "launch_target", "name": "Target Pattern", "min": 1, "max": 8, "default": 2, "display": "int"},
-    {"key": "launch_mode", "name": "Pattern Transition", "options": ["Instant", "End Bar", "Morph"], "default": "Instant"},
-    {"key": "launch_bars", "name": "Morph Bars", "options": ["1", "2", "4", "8"], "default": "1"},
-    {"key": "launch_seed", "name": "Morph Seed", "min": 1, "max": 255, "default": 1, "display": "int"},
-    {"key": "launch_go", "name": "Launch Pattern", "momentary": True},
-    {"key": "launch_cancel", "name": "Cancel Transition", "momentary": True},
-    {"key": "launch_shuffle", "name": "New Seed", "momentary": True},
-    {"key": "launch_status", "name": "Transition Status", "display": "string"},
-]
-for target in ("launch_target", "launch_seed"):
-    arrows(target)
-params += [
     {"key": "track_page", "name": "Track Popup Page", "options": ["TRACK", "TOOLS"], "default": "TRACK"},
     {"key": "screen_mode", "name": "Screen Visibility", "options": ["Grid", "Step", "Track", "Tools"], "default": "Grid"},
 ]
-# Rule controls are appended; the existing parameter indices are sacred.
-params += [
-    {"key": "rule_page", "name": "Rule Page", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_slot", "name": "Selected Rule", "min": 1, "max": 16, "default": 1, "display": "int"},
-    {"key": "rule_view", "name": "Rule Controls", "options": ["Rule", "When", "Range"], "default": "Rule"},
-    {"key": "rule_enabled", "name": "Rule Enabled", "options": ["Off", "On"], "default": "Off"},
-    {"key": "rule_action", "name": "Rule Action", "min": 0, "max": 6, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_source", "name": "Rule Source Track", "min": 1, "max": 8, "default": 1, "display": "int"},
-    {"key": "rule_target", "name": "Rule Target Track", "min": 1, "max": 8, "default": 1, "display": "int"},
-    {"key": "rule_amount", "name": "Rule Amount", "min": 0, "max": 100, "default": 0, "display": "int"},
-    {"key": "rule_chance", "name": "Rule Chance", "min": 0, "max": 100, "default": 100, "display": "int"},
-    {"key": "rule_interval", "name": "Rule Interval", "min": -127, "max": 127, "default": 0, "display": "int"},
-    {"key": "rule_int_unit", "name": "Interval Unit", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_pitch", "name": "Rule Pitch Mode", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_contour", "name": "Contour Direction", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_every", "name": "Rule Every", "min": 1, "max": 64, "default": 1, "display": "int"},
-    {"key": "rule_every_unit", "name": "Every Unit", "min": 0, "max": 6, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_for", "name": "Rule Duration", "min": 1, "max": 64, "default": 1, "display": "int"},
-    {"key": "rule_for_unit", "name": "Duration Unit", "min": 0, "max": 6, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_offset", "name": "Rule Offset", "min": 0, "max": 64, "default": 0, "display": "int"},
-    {"key": "rule_offset_unit", "name": "Offset Unit", "min": 0, "max": 6, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_clock", "name": "Rule Step Clock", "min": 1, "max": 8, "default": 1, "display": "int"},
-    {"key": "rule_apply", "name": "Apply Rule Edit", "min": 0, "max": 2, "default": 2, "display": "int", "dynamic_display": True},
-    {"key": "rule_source_mode", "name": "Source Mode", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_seed", "name": "Rule Seed", "min": 1, "max": 65535, "default": 1, "display": "int"},
-    {"key": "rule_vary", "name": "Rule Variation", "min": 0, "max": 1, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_vary_every", "name": "Variation Every", "min": 1, "max": 64, "default": 1, "display": "int"},
-    {"key": "rule_vary_unit", "name": "Variation Unit", "min": 0, "max": 6, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_low", "name": "Lowest Rule Note", "min": 0, "max": 127, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_high", "name": "Highest Rule Note", "min": 0, "max": 127, "default": 127, "display": "int", "dynamic_display": True},
-    {"key": "rule_status", "name": "Rule Status", "display": "string"},
-]
-for i in range(1, 9):
-    params.append({"key": f"ruleline_{i}", "name": f"Rule Line {i}", "display": "string"})
-for target in ("rule_page", "rule_slot", "rule_source", "rule_target", "rule_action", "rule_amount", "rule_chance",
-               "rule_interval", "rule_int_unit", "rule_pitch", "rule_contour", "rule_seed", "rule_every", "rule_every_unit",
-               "rule_for", "rule_for_unit", "rule_offset", "rule_offset_unit", "rule_clock", "rule_apply", "rule_source_mode",
-               "rule_vary", "rule_vary_every", "rule_vary_unit", "rule_low", "rule_high"):
-    arrows(target)
-for i in range(9, 41):
-    params.append({"key": f"ruleline_{i}", "name": f"Rule Cell {i}", "display": "string"})
-params += [
-    {"key": "rule_groove_amount", "name": "Avoid or Lock", "min": -100, "max": 100, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_reach", "name": "Rule Reach", "min": 0, "max": 8, "default": 1, "display": "int"},
-    {"key": "rule_reach_unit", "name": "Reach Unit", "min": 0, "max": 2, "default": 0, "display": "int", "dynamic_display": True},
-    {"key": "rule_direction", "name": "Timing Direction", "min": 0, "max": 2, "default": 0, "display": "int", "dynamic_display": True},
-]
-for target in ("rule_groove_amount", "rule_reach", "rule_reach_unit", "rule_direction"):
-    arrows(target)
-params += [
-    {"key": "rule_summary", "name": "Rule Summary", "display": "string"},
-    {"key": "rule_schedule", "name": "Rule Schedule", "display": "string"},
-    {"key": "rule_panel_status", "name": "Rule Panel Status", "display": "string"},
-    {"key": "rule_lamp", "name": "Rule Lamp", "min": 0, "max": 4, "default": 0, "display": "int"},
-    {"key": "rule_groove_view", "name": "Avoid / Lock Visible", "options": ["Off", "On", "Hidden"], "default": "Off"},
-]
-for p in params:
-    if p["key"] in {"rule_interval", "rule_seed", "rule_every", "rule_for", "rule_offset",
-                    "rule_vary_every", "rule_low", "rule_high", "rule_groove_amount"}:
-        p["nudge_pct"] = 3
 locked = (HERE / "params.lock").read_text().splitlines()
 if [p["key"] for p in params][:len(locked)] != locked:
     raise SystemExit("Existing VST parameter indices changed; append new parameters instead")
@@ -307,7 +233,7 @@ def grid_tab():
         "[tab GRID]",
         'text cx=119 cy=99 label="TrackBoy" size=1.55 color=eef0f6',
         'text cx=535 cy=99 label="- / + Timing   R Roll   C Cycle" size=1.1 color=a6abb8',
-        f'text cx=1029 cy=99 label="{"H Hardware   M Mute" if PUBLIC else "H Hardware   S Source   T Target   M Mute"}" size=1.1 color=a6abb8',
+        'text cx=1029 cy=99 label="H Hardware   M Mute" size=1.1 color=a6abb8',
         'list x=72 y=116 w=1192 h=25 cols=8 rows=1 th=25 gap=2 key=head tsize=21 tcolor=edeff5 talign=center tx=2 ttw=140 when=screen_mode:Grid',
         'list x=72 y=146 w=1192 h=399 cols=8 rows=16 th=24 gap=1 key=cell tsize=18 tcolor=d9dde6 tfont=Roboto tweight=regular talign=left tx=8 ttw=136 when=screen_mode:Grid',
     ])
@@ -347,73 +273,4 @@ def grid_tab():
 
 
 grid_tab()
-if not PUBLIC:
-    layout.extend([
-        '[tab PATTERN]',
-        'text cx=640 cy=130 label="PATTERN TRANSITIONS" size=2.0 color=eef0f6',
-        'text cx=250 cy=205 label="CURRENT PATTERN" size=1.2 color=a6abb8',
-        'readout cx=250 cy=245 w=250 h=36 label="" key=pattern box=0 tsize=25 tcolor=edf0f7',
-        'text cx=640 cy=205 label="TARGET PATTERN" size=1.2 color=a6abb8',
-        'stepper cx=640 cy=245 w=260 h=40 label="" key=launch_target tsize=24 tcolor=edf0f7',
-        'text cx=1040 cy=205 label="SEED" size=1.2 color=a6abb8',
-        'stepper cx=1040 cy=245 w=230 h=40 label="" key=launch_seed tsize=24 tcolor=edf0f7',
-        'text cx=410 cy=320 label="WHEN" size=1.2 color=a6abb8',
-        'enum_h cx=410 cy=360 sw=155 sh=45 key=launch_mode label=""',
-        'text cx=965 cy=320 label="MORPH LENGTH / BARS" size=1.2 color=a6abb8',
-        'enum_h cx=965 cy=360 sw=70 sh=45 key=launch_bars label=""',
-        'readout cx=640 cy=435 w=760 h=40 label="" key=launch_status box=0 tsize=23 tcolor=edf0f7',
-        'button cx=330 cy=525 w=260 h=60 label="LAUNCH" key=launch_go',
-        'button cx=640 cy=525 w=260 h=60 label="CANCEL" key=launch_cancel',
-        'button cx=950 cy=525 w=260 h=60 label="NEW SEED" key=launch_shuffle',
-        'text cx=640 cy=595 label="MORPH PLAYS A SEEDED MIX  /  BOTH PATTERNS STAY INTACT" size=1.1 color=a6abb8',
-        'text cx=640 cy=630 label="USE LAUNCH FOR THE SELECTED MODE  /  GRID ARROWS SWITCH IMMEDIATELY" size=1.0 color=9298a6',
-        'text cx=640 cy=660 label="4/4* = HOST DID NOT REPORT A TIME SIGNATURE" size=1.0 color=7d8391',
-        'qlinks "PATTERN" = launch_target,launch_mode,launch_bars,launch_seed',
-    ])
-    layout.extend([
-        '[tab RULES]',
-        'list x=34 y=154 w=1212 h=199 cols=5 rows=8 th=24 gap=1 key=ruleline tsize=17 tcolor=e5e8f0 tfont=Roboto tweight=regular talign=left tx=12 ttw=224',
-        'readout cx=132 cy=418 w=80 h=34 label="" key=rule_source box=0 tsize=28 tcolor=7ce0c8',
-        'readout cx=288 cy=418 w=80 h=34 label="" key=rule_target box=0 tsize=28 tcolor=f5c26b',
-        'readout cx=690 cy=410 w=574 h=38 label="" key=rule_summary box=0 tsize=25 tcolor=f2f4f8 talign=left',
-        'readout cx=690 cy=445 w=574 h=27 label="" key=rule_schedule box=0 tsize=17 tcolor=a6abb8 talign=left',
-        'readout cx=1116 cy=444 w=212 h=28 label="" key=rule_panel_status box=0 tsize=15 tcolor=e8ebf2',
-        'text cx=125 cy=492 label="Bank" size=1.3 color=a6abb8',
-        'stepper cx=125 cy=518 w=168 h=34 label="" key=rule_page tsize=18 tcolor=edf0f7',
-        'text cx=331 cy=492 label="Rule slot" size=1.3 color=a6abb8',
-        'stepper cx=331 cy=518 w=190 h=34 label="" key=rule_slot tsize=18 tcolor=edf0f7',
-        'enum_h cx=733 cy=518 sw=148 sh=38 key=rule_view label=""',
-        'enum_h cx=1121 cy=518 sw=106 sh=38 key=rule_enabled label=""',
-    ])
-
-
-    def rule_controls(view, fields, start=0, gate=None):
-        condition = f' gate={gate}' if gate else ''
-        for index, (label, key) in enumerate(fields, start):
-            x = 151 + (index % 5) * 244
-            y = 561 + (index // 5) * 64
-            layout.append(f'text cx={x} cy={y} label="{label}" size=1.32 color=a6abb8 when=rule_view:{view}{condition}')
-            layout.append(f'stepper cx={x} cy={y+31} w=210 h=34 label="" key={key} tsize=17 tcolor=edf0f7 when=rule_view:{view}{condition}')
-
-
-    rule_controls("Rule", [("Source track", "rule_source"), ("Target track", "rule_target"), ("Action", "rule_action")])
-    layout.append('text cx=883 cy=561 label="Intensity" size=1.32 color=a6abb8 when=rule_view:Rule')
-    layout.append('stepper cx=883 cy=592 w=210 h=34 label="" key=rule_amount tsize=17 tcolor=edf0f7 when=rule_view:Rule gate=rule_groove_view:0')
-    layout.append('stepper cx=883 cy=592 w=210 h=34 label="" key=rule_groove_amount tsize=17 tcolor=edf0f7 when=rule_view:Rule gate=rule_groove_view:1')
-    rule_controls("Rule", [("Chance %", "rule_chance")], start=4)
-    rule_controls("Rule", [("Interval", "rule_interval"), ("Interval unit", "rule_int_unit"),
-                           ("Pitch mode", "rule_pitch"), ("Contour", "rule_contour")], start=5, gate="rule_groove_view:0")
-    rule_controls("Rule", [("Direction", "rule_direction"), ("Reach", "rule_reach"),
-                           ("Reach unit", "rule_reach_unit"), ("Apply edit", "rule_apply")], start=5, gate="rule_groove_view:1")
-    rule_controls("Rule", [("Seed", "rule_seed")], start=9)
-    rule_controls("When", [("Every", "rule_every"), ("Every unit", "rule_every_unit"), ("Duration", "rule_for"),
-                           ("Duration unit", "rule_for_unit"), ("Offset", "rule_offset"), ("Offset unit", "rule_offset_unit"),
-                           ("Step clock", "rule_clock"), ("Apply edit", "rule_apply"), ("Source notes", "rule_source_mode"), ("Variation", "rule_vary")])
-    rule_controls("Range", [("Seed", "rule_seed"), ("Variation", "rule_vary"), ("Vary every", "rule_vary_every"),
-                            ("Variation unit", "rule_vary_unit"), ("Low note", "rule_low"), ("High note", "rule_high"),
-                            ("Avoid / Lock", "rule_groove_amount"), ("Reach", "rule_reach"),
-                            ("Reach unit", "rule_reach_unit"), ("Direction", "rule_direction")])
-    layout.extend([
-        'qlinks "RULES" = rule_source,rule_target,rule_action,rule_amount,rule_every,rule_every_unit,rule_for,rule_for_unit,rule_interval,rule_int_unit,rule_pitch,rule_chance,rule_groove_amount,rule_reach,rule_reach_unit,rule_direction',
-    ])
 (HERE / "layout.conf").write_text("\n".join(layout) + "\n")

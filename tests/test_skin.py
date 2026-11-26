@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """Check modal touch routing, tested wheel focus and persistent cycle switches."""
 import json
-import os
 from itertools import combinations
 from pathlib import Path
 from PIL import Image
-
-PUBLIC = os.environ.get('TRACKERBOY_PUBLIC', '0') in ('1', 'true', 'TRUE', 'yes')
 
 root = Path(__file__).resolve().parents[1] / 'mpc'
 skin = root / 'build' / 'skin' / 'johnny - VST - TrackBoy' / 'Plugin Skins'
@@ -143,64 +140,9 @@ for i in range(1, 5):
 qlinks = json.loads((skin / 'Q-Links.json').read_text())['Screen Mode Q-Links']['map']
 grid_links = next(item['Q-Links'] for item in qlinks if item['Tab'] == 1)
 assert {params[k] for k in ('pitch', 'velocity', 'gate', 'timing', 'advance_by')} <= set(grid_links.values())
-if PUBLIC:
-    assert [t['tabName'] for t in tui['pageData']['tabs']] == ['GRID']
-else:
-    assert [t['tabName'] for t in tui['pageData']['tabs']] == ['GRID', 'PATTERN', 'RULES']
-    pattern_page = defs['PATTERN|PATTERN']['componentsData']
-    for key in ('pattern', 'launch_target', 'launch_mode', 'launch_bars', 'launch_seed',
-                'launch_go', 'launch_cancel', 'launch_shuffle', 'launch_status',
-                'launch_target_prev', 'launch_target_next', 'launch_seed_prev', 'launch_seed_next'):
-        hits = [c for c in pattern_page if any(m['value'] == f'Parameter {params[key]}'
-                for m in c['handle remapping']['map'])]
-        assert hits, key
-        for c in hits:
-            x,y,w,h = map(float, c['bounds']['bounds'].split())
-            assert x >= 0 and y >= 0 and x+w <= 1280 and y+h <= 628, key
-    pattern_links = next(item['Q-Links'] for item in qlinks if item['Tab'] == 2)
-    assert {params[k] for k in ('launch_target', 'launch_mode', 'launch_bars', 'launch_seed')} <= set(pattern_links.values())
-    groove_keys = ('rule_groove_amount', 'rule_reach', 'rule_reach_unit', 'rule_direction')
-    rules_page = defs['RULES|RULES']['componentsData']
-    for key in ('rule_summary', 'rule_schedule', 'rule_panel_status'):
-        readout = next(c for c in rules_page if c['componentData']['type'].startswith('shReadout') and
-                       c['handle remapping']['map'] == [{'key': 'Data', 'value': f'Parameter {params[key]}'}])
-        x, y, w, h = map(float, readout['bounds']['bounds'].split())
-        assert 33 <= x and x+w <= 1246 and 280 <= y and y+h <= 378
-    lamp = next(c for c in rules_page if c['componentData']['name'] == 'Rule lamp')
-    assert lamp['bounds']['acceptsHWFocus'] == 'No' and lamp['handle remapping']['map'] == []
-    strip = lamp['componentData']['data']
-    assert strip['imageType'] == 'FilmStrip' and strip['handleName'] == f'Parameter {params["rule_lamp"]}'
-    with Image.open(skin / strip['image']) as image:
-        assert image.size == (22, 22 * strip['numFrames']) and strip['numFrames'] == 5
-    for state, keys in enumerate((('rule_amount', 'rule_interval', 'rule_int_unit', 'rule_pitch', 'rule_contour'),
-                                  ('rule_groove_amount', 'rule_direction', 'rule_reach', 'rule_reach_unit', 'rule_apply'))):
-        gate = f'IndexedEnabling/{state}/3/Parameter {params["rule_groove_view"]}'
-        for key in keys:
-            for control in (key, f'{key}_prev', f'{key}_next'):
-                assert any(c['bounds']['additionalInvalidatingHandles'] == [gate] and
-                           any(m['value'] == f'Parameter {params[control]}' for m in c['handle remapping']['map'])
-                           for c in rules_page), control
-    for state, labels in enumerate((('Interval', 'Interval unit', 'Pitch mode', 'Contour'),
-                                    ('Direction', 'Reach', 'Reach unit', 'Apply edit'))):
-        gate = f'IndexedEnabling/{state}/3/Parameter {params["rule_groove_view"]}'
-        for label in labels:
-            assert any(c['componentData']['name'] == label and
-                       c['bounds']['additionalInvalidatingHandles'] == [gate]
-                       for c in rules_page), label
-    range_mode = f'IndexedEnabling/2/3/Parameter {params["rule_view"]}'
-    for key in groove_keys:
-        for control in (key, f'{key}_prev', f'{key}_next'):
-            assert any(range_mode in c['bounds']['additionalInvalidatingHandles'] and
-                       any(m['value'] == f'Parameter {params[control]}' for m in c['handle remapping']['map'])
-                       for c in rules_page), control
-    rules_links = next(item['Q-Links'] for item in qlinks if item['Tab'] == 3)
-    assert {params[k] for k in groove_keys} <= set(rules_links.values())
-    with Image.open(skin / 'sh_seg_rule_enabled_1_on.png') as switch:
-        switch.verify()
+assert [t['tabName'] for t in tui['pageData']['tabs']] == ['GRID']
 
 # Two components can overlap only if their gates are mutually exclusive.
-# Compare intersections using shared parameter values, including a component
-# with only the base view gate and one with a second action or mode gate.
 for tab in tui['pageData']['tabs']:
     controls = []
     for part in defs[tab['componentName']]['componentsData']:
@@ -213,11 +155,9 @@ for tab in tui['pageData']['tabs']:
             if handle.startswith('IndexedEnabling/'):
                 _, value, _, parameter = handle.split('/')
                 gates[parameter] = value
-        if gates.get(f'Parameter {params["rule_groove_view"]}') in ('0', '1'):
-            gates.setdefault(f'Parameter {params["rule_view"]}', '0')
         coords = tuple(map(float, part['bounds']['bounds'].split()))
         controls.append((cd['name'], coords, gates))
     for (name, (x,y,w,h), gates), (other, (u,v,a,b), other_gates) in combinations(controls, 2):
         if any(gates[p] != other_gates[p] for p in gates.keys() & other_gates.keys()): continue
         assert min(x+w,u+a) <= max(x,u) or min(y+h,v+b) <= max(y,v), (tab['tabName'], name, other)
-print('Tracker skin, modal, grid, pattern and rule controls passed')
+print('Tracker core GRID skin, modal, and controls passed')

@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "relationship_runtime.h"
+#include "tb_ext.h"
 
 #define TB_TRACKS 8
 #define TB_PATTERNS 8
@@ -19,7 +19,7 @@
 #define TB_SCALE_MPC_DRUMS 7
 #define TB_SCALES 8
 
-typedef struct {
+struct TbStep {
     int16_t note;       /* MIDI note, TB_REST or TB_NOTE_OFF */
     int16_t bend;       /* -200..200: fraction of the track's configured bend range */
     int8_t timing;      /* -50..50 percent of a step, negative = early */
@@ -35,15 +35,15 @@ typedef struct {
     uint8_t roll_length; /* 0 = legacy hit-count retrigger, otherwise duration in track steps */
     uint8_t roll_end_velocity; /* 0 = same as step velocity, otherwise final roll velocity */
     uint8_t key_anchor; /* 0 = global origin, otherwise root at note entry + 1 */
-} TbStep;
+};
 
-typedef struct {
+struct TbTrack {
     TbStep step[TB_STEPS];
     uint64_t destination; /* 0 = MPC track port, otherwise stable hardware identity */
     uint8_t channel, muted, length, division;
     uint8_t default_velocity, default_gate, bend_range, scale, root;
     uint8_t velocity_mode, velocity_scale, velocity_fixed;
-} TbTrack;
+};
 
 typedef struct {
     TbTrack track[TB_TRACKS];
@@ -56,13 +56,13 @@ typedef struct {
 typedef int (*TbSend)(void *context, int port, uint8_t status, uint8_t a,
                       uint8_t b, int sample_offset);
 
-typedef struct {
+struct TbClock {
     double ppq, bpm, sample_rate;
     double cycle_start, cycle_end;
     int frames, playing, valid, cycle_valid;
     double bar_start;
     int bar_valid, time_sig_numerator, time_sig_denominator;
-} TbClock;
+};
 
 typedef struct {
     int note, channel, bent;
@@ -72,23 +72,18 @@ typedef struct {
     double end;
 } TbVoice;
 
-typedef struct {
+struct TbGroup {
     double start, end, spacing;
     int active, note, velocity, end_velocity, bend, gate, count, next, spans_rests;
-    double rel_beat;
-    uint8_t rel_row;
+    double step_beat;
+    uint8_t step_row;
     uint8_t route_channel;
     uint64_t route_destination;
-} TbGroup;
+};
 
-struct TbGrooveWorkspace;
-
-typedef struct {
+struct TbEngine {
     TbPattern pattern;
     TbPattern slots[TB_PATTERNS];
-    TbRelRuntime relationships; /* global performance rules; independent of patterns */
-    TbRelClock rel_clock;
-    struct TbGrooveWorkspace *groove;
     uint8_t active_slot, slot_used;
     TbVoice voice[TB_TRACKS];
     TbGroup group[TB_TRACKS];
@@ -100,16 +95,13 @@ typedef struct {
     TbSend send;
     void *send_context;
     double sent_to, loop_offset, last_ppq;
-    double rel_beat_length, rel_bar_length, rel_performance_offset;
-    int running, high_water_valid, loop_pending, suspended, have_last_ppq, rel_processing;
+    int running, high_water_valid, loop_pending, suspended, have_last_ppq;
     int play_row[TB_TRACKS];
     unsigned undo_head, undo_count, redo_head, redo_count;
     int have_step, have_track, have_pattern, copied_range_count;
-    /* Persistent launch settings, plus a non-persistent transition in flight. */
-    uint8_t launch_mode, launch_bars, launch_seed, launch_target;
-    uint8_t morph_state, morph_mode, morph_bars, morph_seed, morph_target, morph_at_start;
-    double morph_start, morph_end;
-} TbEngine;
+    const TbExtHooks *ext_hooks;
+    void *ext;
+};
 
 double tb_division_beats(int division);
 const char *tb_division_name(int division);
@@ -126,6 +118,7 @@ int tb_pattern_step_pitch(const TbPattern *pattern, int track, const TbStep *ste
 int tb_track_velocity(const TbTrack *track, int velocity);
 
 void tb_init(TbEngine *engine, TbSend send, void *context);
+void tb_destroy(TbEngine *engine);
 void tb_pattern_init(TbPattern *pattern);
 void tb_select(TbEngine *engine, int track, int row);
 void tb_enter(TbEngine *engine, int note, int velocity);
@@ -143,8 +136,6 @@ void tb_set_global_key(TbEngine *engine, int enabled);
 void tb_set_input_scale(TbEngine *engine, int enabled);
 void tb_set_swing(TbEngine *engine, int swing);
 void tb_select_pattern(TbEngine *engine, int slot);
-void tb_launch_pattern(TbEngine *engine, int slot);
-void tb_cancel_morph(TbEngine *engine);
 int tb_cycle_on(const TbStep *step, int cycle);
 void tb_set_cycle(TbEngine *engine, int cycle, int enabled);
 void tb_set_roll(TbEngine *engine, int length, int rate, int end_velocity);
@@ -166,9 +157,6 @@ void tb_transpose(TbEngine *engine, int semitones, int whole_track);
 size_t tb_save(const TbEngine *engine, char *out, size_t capacity);
 int tb_load(TbEngine *engine, const char *text);
 void tb_process(TbEngine *engine, const TbClock *clock);
-int tb_relationship_edit(TbEngine *engine, int rule, const TbRelRule *value);
-/* UI snapshot of the running rule's time/count window, independent of attacks. */
-int tb_relationship_in_window(const TbEngine *engine, int slot);
 void tb_stop(TbEngine *engine);
 
 #endif
