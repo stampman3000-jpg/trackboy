@@ -600,7 +600,8 @@ static void *poll_thread(void *arg) {
     memset(&cache, 0, sizeof cache);
 
     while (atomic_load_explicit(&c->running, memory_order_relaxed)) {
-        if (drain_write_queue(c) > 0) {
+        int drained = drain_write_queue(c);
+        if (drained > 0) {
             cache.valid = 0; /* force immediate readback after any queued edit */
         }
 
@@ -624,6 +625,9 @@ static void *poll_thread(void *arg) {
         } else {
             atomic_store_explicit(&c->active, 1, memory_order_release);
         }
+        if (drained > 0) {
+            atomic_fetch_sub_explicit(&c->pending_writes, (unsigned)drained, memory_order_release);
+        }
 
         /* ~5 Hz (200 ms) when connected, 1 Hz (1000 ms) backoff when bridge absent;
          * wakes immediately on queued edits, row switches, or shutdown. */
@@ -642,6 +646,7 @@ void tb_mpc_ext_init(TbMpcExt *c) {
     atomic_store_explicit(&c->target_row, 0u, memory_order_relaxed); /* Pattern 1 = Row 0 (Main) */
     atomic_store_explicit(&c->active, 0, memory_order_relaxed);
     atomic_store_explicit(&c->generation, 0u, memory_order_relaxed);
+    atomic_store_explicit(&c->pending_writes, 0u, memory_order_relaxed);
 
     const char *path = TB_MPC_EXT_SOCK_DEFAULT;
 #ifdef TB_TEST
@@ -678,6 +683,7 @@ void tb_mpc_ext_close(TbMpcExt *c) {
         c->q_head = (c->q_head + 1u) % TB_MPC_EXT_WRITE_Q;
         c->q_count--;
     }
+    atomic_store_explicit(&c->pending_writes, 0u, memory_order_relaxed);
     pthread_mutex_unlock(&c->q_lock);
     pthread_cond_destroy(&c->wake_cond);
     pthread_mutex_destroy(&c->q_lock);
@@ -716,6 +722,7 @@ int tb_mpc_ext_queue_replace(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t i
             memcpy(op->add, adds, add_count * sizeof(TbMpcRawNote));
         }
         c->q_count++;
+        atomic_fetch_add_explicit(&c->pending_writes, 1u, memory_order_release);
         pthread_cond_signal(&c->wake_cond);
         ok = 1;
     }
@@ -735,6 +742,7 @@ int tb_mpc_ext_queue_clear(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_
         op->row = row;
         op->if_epoch = if_epoch;
         c->q_count++;
+        atomic_fetch_add_explicit(&c->pending_writes, 1u, memory_order_release);
         pthread_cond_signal(&c->wake_cond);
         ok = 1;
     }
@@ -757,6 +765,7 @@ int tb_mpc_ext_queue_set_len(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t i
         op->if_epoch = if_epoch;
         op->len_ticks = len_ticks;
         c->q_count++;
+        atomic_fetch_add_explicit(&c->pending_writes, 1u, memory_order_release);
         pthread_cond_signal(&c->wake_cond);
         ok = 1;
     }
@@ -809,6 +818,7 @@ int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint3
         op->batch = copy;
         op->batch_count = note_count;
         c->q_count++;
+        atomic_fetch_add_explicit(&c->pending_writes, 1u, memory_order_release);
         pthread_cond_signal(&c->wake_cond);
         ok = 1;
     }
@@ -823,6 +833,10 @@ int tb_mpc_ext_active(const TbMpcExt *c) {
 
 unsigned tb_mpc_ext_generation(const TbMpcExt *c) {
     return atomic_load_explicit(&c->generation, memory_order_acquire);
+}
+
+unsigned tb_mpc_ext_pending_writes(const TbMpcExt *c) {
+    return atomic_load_explicit(&c->pending_writes, memory_order_acquire);
 }
 
 int tb_mpc_ext_snapshot(TbMpcExt *c, TbMpcExtSnap *out) {

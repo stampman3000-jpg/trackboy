@@ -12,7 +12,7 @@
 #define TB_MPC_EXT_MAX_STEPS    64  /* matches TB_STEPS */
 #define TB_MPC_EXT_MAX_NOTES    512 /* per clip read buffer */
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
-#define TB_MPC_EXT_WRITE_Q      32  /* async write FIFO slots */
+#define TB_MPC_EXT_WRITE_Q      64  /* async write FIFO slots */
 
 typedef struct TbMpcRawNote {
     int64_t tick;
@@ -104,8 +104,9 @@ typedef struct TbMpcExt {
     pthread_t       thread;
     atomic_int      running;
     atomic_int      active;      /* 1 when connected + ready */
-    atomic_uint     generation;  /* increments only when snapshot content changes */
-    atomic_uint     target_row;  /* 0 = Main/Seq (P1), 1..7 = Clip Matrix (P2..P8) */
+    atomic_uint     generation;     /* increments only when snapshot content changes */
+    atomic_uint     pending_writes; /* queued + in-flight writes awaiting readback */
+    atomic_uint     target_row;     /* 0 = Main/Seq (live row), 1..7 = Clip Matrix */
     int             threaded;
     int             fd;
     char            sock_path[104];
@@ -137,6 +138,7 @@ int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint3
 /* Lock-free fast checks safe from audio or UI threads. */
 int      tb_mpc_ext_active(const TbMpcExt *c);
 unsigned tb_mpc_ext_generation(const TbMpcExt *c);
+unsigned tb_mpc_ext_pending_writes(const TbMpcExt *c);
 
 /* Non-blocking snapshot copy for UI rendering (uses trylock, never blocks).
  * Returns 1 if snapshot copied and connected, 0 otherwise. */

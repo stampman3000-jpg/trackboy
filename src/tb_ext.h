@@ -11,6 +11,7 @@ typedef struct TbTrack TbTrack;
 typedef struct TbGroup TbGroup;
 typedef struct TbMpcExt TbMpcExt;
 typedef struct TbMpcExtSnap TbMpcExtSnap;
+typedef struct TbMpcLane TbMpcLane;
 
 typedef size_t (*TbSaveLegacyFn)(const TbEngine *engine, char *out, size_t cap, int include_extra);
 typedef int (*TbLoadLegacyFn)(TbEngine *engine, const char *text, size_t len);
@@ -71,6 +72,8 @@ typedef struct TbAdapterCtx {
     void *adapter;
     void (*audition_off)(void *adapter);
     void (*note_name)(int note, char *buf, int n);
+    void (*switch_native_pattern)(void *adapter, int slot);
+    const TbMpcLane *(*get_native_slot_lane)(void *adapter, int slot, int track);
 } TbAdapterCtx;
 
 typedef struct TbAdapterExtHooks {
@@ -84,6 +87,7 @@ typedef struct TbAdapterExtHooks {
                         int playing, int frames, int native);
     void (*on_native_sync)(void *ui, TbAdapterCtx *ctx, int context_reset);
     void (*on_native_edit)(void *ui, TbAdapterCtx *ctx, int track, int step, int cleared_track);
+    int (*get_clean_lane)(void *ui, const TbAdapterCtx *ctx, int track, TbMpcLane *out);
     void (*on_load_state)(void *ui, TbAdapterCtx *ctx);
     int (*next_changed)(void *ui, char *key, int n);
 } TbAdapterExtHooks;

@@ -3,12 +3,20 @@
 #include "tracker.h"
 #include "remote_keys.h"
 #include <dlfcn.h>
+#include <errno.h>
 #include <math.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <time.h>
+#include <unistd.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
@@ -112,6 +120,137 @@ static void wheel(AEffect *fx, int direction, int shift) {
     if (next < 0) next = 0;
     if (next > 1) next = 1;
     fx->setParameter(fx, param("row_cursor"), next);
+}
+
+typedef struct { int64_t tick, len; int note, vel, prob; } MockMpcNote;
+typedef struct {
+    int lfd;
+    atomic_int stop;
+    pthread_mutex_t mu;
+    uint32_t rev;
+    int64_t len_ticks;
+    MockMpcNote notes[64];
+    int count;
+    char path[96];
+} NativeMock;
+
+static int nm_send_all(int fd, const char *s) {
+    size_t len = strlen(s), off = 0;
+    while (off < len) {
+        ssize_t w = send(fd, s + off, len - off, 0);
+        if (w <= 0) return 0;
+        off += (size_t)w;
+    }
+    return 1;
+}
+
+static int nm_read_ln(int fd, atomic_int *stop, char *buf, size_t cap) {
+    size_t n = 0;
+    while (n + 1 < cap && !atomic_load(stop)) {
+        char ch = 0;
+        ssize_t r = recv(fd, &ch, 1, 0);
+        if (r < 0) { if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue; return -1; }
+        if (r == 0) return -1;
+        if (ch == '\n') break;
+        if (ch != '\r') buf[n++] = ch;
+    }
+    if (atomic_load(stop)) return -1;
+    buf[n] = '\0'; return (int)n;
+}
+
+static void *native_mock_main(void *arg) {
+    NativeMock *m = arg;
+    while (!atomic_load(&m->stop)) {
+        struct pollfd pfd = { .fd = m->lfd, .events = POLLIN };
+        if (poll(&pfd, 1, 50) <= 0) continue;
+        int cfd = accept(m->lfd, NULL, NULL);
+        if (cfd < 0) continue;
+        struct timeval ctv = { 0, 50000 };
+        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &ctv, sizeof ctv);
+        char line[256];
+        while (!atomic_load(&m->stop)) {
+            if (nm_read_ln(cfd, &m->stop, line, sizeof line) < 0) break;
+            pthread_mutex_lock(&m->mu);
+            if (!strcmp(line, "HELLO")) {
+                char r[256];
+                snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=1 rev=%u ready=1 cols=2 rows=9 sel_col=1 sel_row=0 seq_mode=1\n", m->rev);
+                nm_send_all(cfd, r);
+            } else if (!strcmp(line, "TRACKS")) {
+                nm_send_all(cfd, "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\nTRACK col=1 type=drum name=\"Drums\" plugin=\"\"\nEND count=2\n");
+            } else if (!strcmp(line, "LIST")) {
+                char r[256];
+                snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", m->count, (long long)m->len_ticks);
+                nm_send_all(cfd, r);
+            } else if (!strcmp(line, "READ 1 0")) {
+                for (int i = 0; i < m->count; ++i) {
+                    char r[128];
+                    snprintf(r, sizeof r, "NOTE tick=%lld note=%d vel=%d len=%lld prob=%d\n", (long long)m->notes[i].tick, m->notes[i].note, m->notes[i].vel, (long long)m->notes[i].len, m->notes[i].prob);
+                    nm_send_all(cfd, r);
+                }
+                char ebuf[64]; snprintf(ebuf, sizeof ebuf, "END count=%d\n", m->count); nm_send_all(cfd, ebuf);
+            } else if (!strncmp(line, "SET_LEN 1 0 ", 12)) {
+                long long lt = 3840; sscanf(line + 12, "%lld", &lt);
+                m->len_ticks = lt; m->rev++;
+                char r[96]; snprintf(r, sizeof r, "OK len=%lld\n", lt); nm_send_all(cfd, r);
+            } else if (!strncmp(line, "CLEAR 1 0", 9)) {
+                m->count = 0; m->rev++; nm_send_all(cfd, "OK removed=0\n");
+            } else if (!strncmp(line, "REPLACE 1 0 ", 12)) {
+                int nf = -1, cnt = 0; long long t0 = 0, t1 = 0;
+                sscanf(line + 12, "%d %lld %lld %d", &nf, &t0, &t1, &cnt);
+                int out_n = 0;
+                for (int i = 0; i < m->count; ++i) {
+                    if (t1 > t0 && m->notes[i].tick >= t0 && m->notes[i].tick < t1 && (nf < 0 || m->notes[i].note == nf)) continue;
+                    m->notes[out_n++] = m->notes[i];
+                }
+                m->count = out_n;
+                pthread_mutex_unlock(&m->mu);
+                for (int i = 0; i < cnt; ++i) {
+                    char nl[128];
+                    if (nm_read_ln(cfd, &m->stop, nl, sizeof nl) < 0) break;
+                    int note_v = 60, vel_v = 100, prob_v = 100; long long tk = 0, ln = 240;
+                    if (sscanf(nl, "%d %lld %d %lld %d", &note_v, &tk, &vel_v, &ln, &prob_v) >= 4) {
+                        pthread_mutex_lock(&m->mu);
+                        if (m->count < 64) m->notes[m->count++] = (MockMpcNote){ tk, ln, note_v, vel_v, prob_v };
+                        pthread_mutex_unlock(&m->mu);
+                    }
+                }
+                pthread_mutex_lock(&m->mu);
+                m->rev++;
+                nm_send_all(cfd, "OK removed=0 added=0\n");
+            } else {
+                nm_send_all(cfd, "OK\n");
+            }
+            pthread_mutex_unlock(&m->mu);
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static int nm_has_note(NativeMock *m, int64_t tick, int note) {
+    pthread_mutex_lock(&m->mu);
+    int found = 0;
+    for (int i = 0; i < m->count; ++i)
+        if (m->notes[i].tick == tick && m->notes[i].note == note) { found = 1; break; }
+    pthread_mutex_unlock(&m->mu);
+    return found;
+}
+
+static int nm_wait_note(NativeMock *m, int64_t tick, int note, int expected_count) {
+    for (int i = 0; i < 100; ++i) {
+        pthread_mutex_lock(&m->mu);
+        int ok = (expected_count < 0 || m->count == expected_count);
+        if (ok && note >= 0) {
+            ok = 0;
+            for (int k = 0; k < m->count; ++k)
+                if (m->notes[k].tick == tick && m->notes[k].note == note) { ok = 1; break; }
+        }
+        pthread_mutex_unlock(&m->mu);
+        if (ok) return 1;
+        struct timespec ts = { 0, 10000000 };
+        nanosleep(&ts, NULL);
+    }
+    return 0;
 }
 
 int main(void) {
@@ -932,6 +1071,85 @@ int main(void) {
     fx->setParameter(fx, param("paste_step"), 1);
     display(fx, "cell_9", text); CHECK(strstr(text, "C3"));
     fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+
+    /* Native MPC bridge mode: per-track transpose, Euclid, and live Row 0 pattern bank. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1;
+        nm.len_ticks = 3840;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };   /* step 0: C1 */
+        nm.notes[1] = (MockMpcNote){ 960, 240, 38, 100, 100 }; /* step 4: D1 */
+        nm.count = 2;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_native_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "MPC T2: Drums [P1]");
+        display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
+        display(fx, "cell_33", text); CHECK(strstr(text, "D1") != NULL);
+
+        /* Per-track transpose +1 / -1 rewrites all notes on the live MPC clip. */
+        fx->setParameter(fx, param("track_up"), 1);
+        CHECK(nm_wait_note(&nm, 0, 37, 2) && nm_has_note(&nm, 960, 39));
+        display(fx, "cell_1", text); CHECK(strstr(text, "C#1") != NULL);
+        display(fx, "cell_33", text); CHECK(strstr(text, "D#1") != NULL);
+        fx->setParameter(fx, param("track_down"), 1);
+        CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
+        display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
+
+        /* Pattern switching swaps live MPC Row 0 clips across P1..P8. */
+        fx->setParameter(fx, param("pattern_next"), 1);
+        display(fx, "pattern", text); CHECK(!strcmp(text, "2 / 8"));
+        display(fx, "port_status", text); CHECK(strstr(text, "[P2]") != NULL);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        display(fx, "cell_1", text); CHECK(strstr(text, "---") != NULL);
+
+        /* Enter a note in P2, switch back to P1 -> restores P1's notes on MPC Row 0! */
+        input(fx, 0x90, 67, 100);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        fx->setParameter(fx, param("pattern_prev"), 1);
+        display(fx, "pattern", text); CHECK(!strcmp(text, "1 / 8"));
+        CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
+        display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
+
+        /* Copy P1, switch to P3, Paste P1 -> clones P1 onto MPC Row 0 for P3. */
+        fx->setParameter(fx, param("copy_pattern"), 1);
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        display(fx, "pattern", text); CHECK(!strcmp(text, "3 / 8"));
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        fx->setParameter(fx, param("paste_pattern"), 1);
+        CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
+
+        /* Euclid GENERATE writes Euclidean pulses natively onto MPC Row 0. */
+        fx->setParameter(fx, param("eu_pulses"), 4.0f / 64.0f);
+        fx->setParameter(fx, param("eu_note"), 60.0f / 127.0f);
+        fx->setParameter(fx, param("eu_generate"), 1);
+        CHECK(nm_wait_note(&nm, 0, 60, 4) && nm_has_note(&nm, 960, 60));
+
+        /* Switch back to P2 -> P2's G3 is still intact! */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        display(fx, "cell_1", text); CHECK(strstr(text, "G3") != NULL);
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        unsetenv("TB_MPC_EXT_SOCK");
+        atomic_store(&nm.stop, 1);
+        shutdown(nm.lfd, SHUT_RDWR);
+        close(nm.lfd);
+        pthread_join(th, NULL);
+        unlink(nm.path);
+        pthread_mutex_destroy(&nm.mu);
+    }
     dlclose(fake);
     puts("VST host and fake ALSA integration passed");
     return 0;
