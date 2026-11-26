@@ -1,0 +1,187 @@
+--- vst2_wrap.c
++++ vst2_wrap.c
+@@ -110,13 +110,14 @@
+ enum {
+     effOpen = 0, effClose = 1, effGetParamLabel = 6, effGetParamDisplay = 7, effGetParamName = 8,
+     effSetSampleRate = 10, effSetBlockSize = 11, effMainsChanged = 12, effGetChunk = 23,
+-    effSetChunk = 24, effSetProgram = 2, effGetProgram = 3, effGetProgramName = 5,
++    effSetChunk = 24, effEditOpen = 14, effSetProgram = 2, effGetProgram = 3, effGetProgramName = 5,
+     effGetProgramNameIndexed = 29, effProcessEvents = 25, effCanBeAutomated = 26, effGetPlugCategory = 35,
+     effGetEffectName = 45, effGetVendorString = 47, effGetProductString = 48,
+     effGetVendorVersion = 49, effCanDo = 51, effGetVstVersion = 58,
+ };
+ enum { audioMasterAutomate = 0, audioMasterGetTime = 7, audioMasterUpdateDisplay = 42, kVstTempoValid = 1 << 10 };
+-enum { kVstTransportPlaying = 1 << 1, kVstPpqPosValid = 1 << 9 };
++enum { kVstTransportPlaying = 1 << 1, kVstTransportCycleActive = 1 << 2,
++       kVstPpqPosValid = 1 << 9, kVstBarsValid = 1 << 11, kVstCyclePosValid = 1 << 12, kVstTimeSigValid = 1 << 13 };
+ enum { effFlagsCanReplacing = 1 << 4, effFlagsProgramChunks = 1 << 5, effFlagsIsSynth = 1 << 8 };
+ 
+ /* ---- per-instance state ------------------------------------------------- */
+@@ -135,6 +136,7 @@
+     float last_pos[NPARAMS]; /* stepped params: the last position the host asked for, in steps (-1 = none yet) */
+     float qacc[NPARAMS];     /* qlink_ticks: turn events counted toward the next step (see setParameter) */
+     signed char last_on[NPARAMS];  /* last "<key>_on" value told to the host, +1 (0 = unknown, -1 = the engine has no such key) */
++    int on_refresh;
+     unsigned last_text[NPARAMS];   /* hash of a text readout's last value (see housekeeping) */
+     short poll_list[NPARAMS]; int npoll;   /* the polled params: "display":"string" without "poll":false (see housekeeping) */
+     int n_on;                      /* of those, how many may still have a "<key>_on" (not yet answered -1) */
+@@ -152,7 +154,7 @@
+     pthread_t rev_th; volatile int rev_stop; int rev_th_on;   /* the display_rev reporter thread (see rev_scan) */
+ #endif
+     float open[NPARAMS];     /* popup "open" flags (popup.h): kept here, never sent to the DSP or saved */
+-    char chunk[8192];
++    char chunk[65536]; /* eight tracker patterns, still well below the host limit */
+     pthread_mutex_t lock;    /* one engine call at a time: see eng_set() */
+     int nrpn;                /* HAS_NRPN: the parameter CC 99/98 selected (-1: none), its coarse value from CC 6 */
+     int nrpn_msb;
+@@ -226,7 +228,7 @@
+ 
+ /* cc_set() in progress on this thread: a MIDI CC/NRPN value is absolute, so nudge_gain doesn't multiply it. Per thread, so
+  * a host write on another thread at the same moment is still treated as a host write. */
+-static __thread int absolute_set;
++static __thread int absolute_set, in_tile_automate;
+ 
+ static float get_norm(wrap_t *w, int i) {
+     char buf[64];
+@@ -264,7 +266,20 @@
+     char buf[64];
+     if (i < 0 || i >= NPARAMS) return;
+     const param_t *p = &PARAMS[i];
++    /* A focused editing button can receive fractional wheel values. They
++     * must never count as extra copy/paste/undo/clear button presses. */
++    if ((!strcmp(p->key, "copy_step") || !strcmp(p->key, "paste_step") ||
++         !strcmp(p->key, "undo") || !strcmp(p->key, "redo") || !strcmp(p->key, "clear_track")) &&
++        n > 0.00001f && n < 0.99999f) return;
+     int nudge = 0;
++    /* On the MPC One, Shift changes the wheel's normalized increment from
++     * about 0.01 to 0.001. Only the row cursor uses the smaller increment as
++     * a range gesture; all other parameters retain their normal behaviour. */
++    int trackerboy_extend_row = 0;
++    if (!absolute_set && !strcmp(p->key, "row_cursor") && n >= 0.0f && n <= 1.0f) {
++        float delta = fabsf(n - get_norm(w, i));
++        trackerboy_extend_row = delta > 0.00001f && delta < 0.0025f;
++    }
+     /* One tap on a drawn button reaches us as two presses 30 to 140 ms apart, with no release between (the finger going down and lifting;
+      * Live III, 2026-10-30, docs/NOTES.md), so "Program >" stepped two programs and a keyboard key typed twice. A momentary param ignores a
+      * second press within debounce_ms of the last one acted on (vst.json "debounce_ms", default 250, 0 = off). The wrapper's own spring-back
+@@ -376,12 +391,11 @@
+      * row that just turned off. A real tap already moved the host Toggle Switch; remember
+      * that value so the next poll only corrects the previous row. */
+     if (p->string_display && w->last_on[i] >= 0) {
+-        int on = n > 0.5f ? 1 : 0;
+-        if (w->last_on[i] == on + 1) return;
+-        w->last_on[i] = (signed char)(on + 1);
++        if (in_tile_automate) return;
++        w->last_on[i] = 0;   /* force next housekeeping poll to re-sync host Toggle Switch */
+     }
+     norm_to_str(p, n, buf, sizeof buf);
+-    eng_set(w, PARAMS[i].key, buf);
++    eng_set(w, trackerboy_extend_row ? "row_cursor_extend" : PARAMS[i].key, buf);
+     if (PARAMS[i].momentary && n > 0.5f) w->holdFrames[i] = PARAMS[i].hold_ms > 0 ? (int)(PARAMS[i].hold_ms * 44.1f) : 1;
+     if (!nudge) popup_picked(w->open, w->holdFrames, i);   /* a list pick closes it; a Q-Link nudge doesn't */
+     /* No UpdateDisplay for a plain host write: the host knows the value it sent, and MPC answers every UpdateDisplay by
+@@ -425,8 +439,18 @@
+     return v;
+ }
+ 
+-static void eng_song_pos(wrap_t *w, double ppq, double bpm, int playing, int frames) {
+-    pthread_mutex_lock(&w->lock); g_api->song_pos(w->dsp, ppq, bpm, playing, frames); pthread_mutex_unlock(&w->lock);
++/* TrackerBoy needs the host loop bounds in the same locked transport snapshot. */
++void trackerboy_cycle(void *inst, int valid, double start, double end);
++void trackerboy_meter(void *inst, int bar_valid, double bar_start, int numerator, int denominator);
++static void eng_song_pos(wrap_t *w, double ppq, double bpm, int playing, int frames, const VstTimeInfo *ti) {
++    pthread_mutex_lock(&w->lock);
++    int cycle = (ti->flags & kVstTransportCycleActive) && (ti->flags & kVstCyclePosValid);
++    trackerboy_cycle(w->dsp, cycle, ti->cycleStartPos, ti->cycleEndPos);
++    int meter = (ti->flags & kVstTimeSigValid) != 0;
++    trackerboy_meter(w->dsp, (ti->flags & kVstBarsValid) != 0, ti->barStartPos,
++                     meter ? ti->timeSigNumerator : 0, meter ? ti->timeSigDenominator : 0);
++    g_api->song_pos(w->dsp, ppq, bpm, playing, frames);
++    pthread_mutex_unlock(&w->lock);
+ }
+ 
+ static void update_transport(wrap_t *w, const VstTimeInfo *ti) {
+@@ -439,12 +463,19 @@
+ 
+ static void update_tempo(wrap_t *w, int32_t n) {
+     VstTimeInfo *ti = (VstTimeInfo *)w->master(&w->fx, audioMasterGetTime, 0,
+-                                              kVstTempoValid | ((HAS_TRANSPORT || HAS_SONG_POS) ? kVstPpqPosValid : 0), 0, 0);
+-    if (!ti) return;
++                                              kVstTempoValid | ((HAS_TRANSPORT || HAS_SONG_POS) ? kVstPpqPosValid : 0) | (HAS_SONG_POS ? (kVstCyclePosValid | kVstBarsValid | kVstTimeSigValid) : 0), 0, 0);
++    if (!ti) {
++        /* A lost host clock is a stop, not a reason to leave notes hanging. */
++        if (HAS_SONG_POS) {
++            VstTimeInfo missing = {0};
++            eng_song_pos(w, -1.0, 0.0, 0, n, &missing);
++        }
++        return;
++    }
+     if (HAS_TRANSPORT) update_transport(w, ti);
+     if (HAS_SONG_POS) {   /* ppq < 0 tells the engine the host gave no position */
+         int ok = (ti->flags & kVstPpqPosValid) && (ti->flags & kVstTempoValid) && ti->tempo > 0;
+-        eng_song_pos(w, ok ? ti->ppqPos : -1.0, ok ? ti->tempo : 0.0, (ti->flags & kVstTransportPlaying) != 0, n);
++        eng_song_pos(w, ok ? ti->ppqPos : -1.0, ok ? ti->tempo : 0.0, (ti->flags & kVstTransportPlaying) != 0, n, ti);
+     }
+     if (!HAS_LFO_BPM || !(ti->flags & kVstTempoValid) || ti->tempo <= 0) return;
+     if (fabs(ti->tempo - w->bpm) > 0.01) {
+@@ -586,7 +617,9 @@
+                 int on = atoi(b2) ? 1 : 0;
+                 if (w->last_on[i] != on + 1) {
+                     w->last_on[i] = (signed char)(on + 1);
++                    in_tile_automate = 1;
+                     w->master(&w->fx, audioMasterAutomate, i, 0, 0, (float)on);
++                    in_tile_automate = 0;
+                     w->need_update_display = 1;
+                 }
+             } else {
+@@ -627,6 +660,23 @@
+                 }
+         pthread_mutex_unlock(&w->lock);
+     }
++    if ((w->on_refresh -= n) <= 0) {
++        w->on_refresh = 44100;
++        for (int j = 0; j < w->npoll; j++) {
++            int idx = w->poll_list[j];
++            if (w->last_on[idx] == 2) {
++                char k2[96], b2[64];
++                snprintf(k2, sizeof k2, "%s_on", PARAMS[idx].key);
++                if (eng_get(w, k2, b2, sizeof b2) > 0) {
++                    int on = atoi(b2) ? 1 : 0;
++                    w->last_on[idx] = (signed char)(on + 1);
++                    in_tile_automate = 1;
++                    w->master(&w->fx, audioMasterAutomate, idx, 0, 0, (float)on);
++                    in_tile_automate = 0;
++                }
++            }
++        }
++    }
+     if ((w->cc_report -= n) <= 0) {
+         w->cc_report = 1024;
+         for (int i = 0; i < NPARAMS; i++)
+@@ -925,12 +975,18 @@
+         *(void **)p = w->chunk;
+         return (intptr_t)strlen(w->chunk) + 1;
+     }
++    case effEditOpen:
++        for (int j = 0; j < NPARAMS; j++) if (w->last_on[j] > 0) w->last_on[j] = 0;
++        w->on_refresh = 44100;
++        return 0;
+     case effSetChunk: {
+         if (v <= 0 || (size_t)v > sizeof w->chunk) return 0;
+         memcpy(w->chunk, p, v);
+         w->chunk[v - 1] = 0;
+         __atomic_store_n(&w->has_pend0, 0, __ATOMIC_RELEASE);   /* a restore sets parameter 0 too */
+         eng_set(w, "state", w->chunk);
++        for (int j = 0; j < NPARAMS; j++) if (w->last_on[j] > 0) w->last_on[j] = 0;
++        w->on_refresh = 44100;
+         return 1;
+     }
+     default: return 0;
+@@ -971,6 +1027,7 @@
+     w->pos = DSP_BLOCK;
+     for (int i = 0; i < NPARAMS; i++) w->last_pos[i] = w->last_norm[i] = -1;
+     w->nrpn = -1;
++    w->on_refresh = 44100;
+ #ifdef DISPLAY_REV_THREAD
+     {   /* a normal-priority thread whatever the creating thread is (explicit, not inherited) */
+         pthread_attr_t ta; struct sched_param sp = {0};

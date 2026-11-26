@@ -1,0 +1,6 @@
+build/
+**/build/
+*.so
+*.o
+*.zip
+.DS_Store

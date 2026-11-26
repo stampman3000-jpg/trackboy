@@ -1,0 +1,3166 @@
+[
+  {
+    "key": "reserved",
+    "name": "Reserved",
+    "min": 0,
+    "max": 1,
+    "default": 0
+  },
+  {
+    "key": "pitch",
+    "name": "Pitch",
+    "min": 0,
+    "max": 127,
+    "default": 60,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "velocity",
+    "name": "Velocity",
+    "min": 1,
+    "max": 127,
+    "default": 100,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "gate",
+    "name": "Gate",
+    "min": 1,
+    "max": 200,
+    "default": 80,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "bend",
+    "name": "Bend",
+    "min": -200,
+    "max": 200,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "channel",
+    "name": "MIDI Channel",
+    "min": 1,
+    "max": 16,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "advance",
+    "name": "Global Entry Advance",
+    "min": 0,
+    "max": 16,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "mute",
+    "name": "Mute",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "audition",
+    "name": "Audition",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "clear",
+    "name": "Rest",
+    "momentary": true
+  },
+  {
+    "key": "off",
+    "name": "Note Off",
+    "momentary": true
+  },
+  {
+    "key": "selected",
+    "name": "Selection",
+    "display": "string"
+  },
+  {
+    "key": "port_status",
+    "name": "MIDI",
+    "display": "string"
+  },
+  {
+    "key": "channel_prev",
+    "name": "channel prev",
+    "momentary": true,
+    "step_of": "channel",
+    "step_delta": -1
+  },
+  {
+    "key": "channel_next",
+    "name": "channel next",
+    "momentary": true,
+    "step_of": "channel",
+    "step_delta": 1
+  },
+  {
+    "key": "advance_prev",
+    "name": "advance prev",
+    "momentary": true,
+    "step_of": "advance",
+    "step_delta": -1
+  },
+  {
+    "key": "advance_next",
+    "name": "advance next",
+    "momentary": true,
+    "step_of": "advance",
+    "step_delta": 1
+  },
+  {
+    "key": "head_1",
+    "name": "Track 1",
+    "display": "string"
+  },
+  {
+    "key": "head_2",
+    "name": "Track 2",
+    "display": "string"
+  },
+  {
+    "key": "head_3",
+    "name": "Track 3",
+    "display": "string"
+  },
+  {
+    "key": "head_4",
+    "name": "Track 4",
+    "display": "string"
+  },
+  {
+    "key": "head_5",
+    "name": "Track 5",
+    "display": "string"
+  },
+  {
+    "key": "head_6",
+    "name": "Track 6",
+    "display": "string"
+  },
+  {
+    "key": "head_7",
+    "name": "Track 7",
+    "display": "string"
+  },
+  {
+    "key": "head_8",
+    "name": "Track 8",
+    "display": "string"
+  },
+  {
+    "key": "cell_1",
+    "name": "Cell 1",
+    "display": "string"
+  },
+  {
+    "key": "cell_2",
+    "name": "Cell 2",
+    "display": "string"
+  },
+  {
+    "key": "cell_3",
+    "name": "Cell 3",
+    "display": "string"
+  },
+  {
+    "key": "cell_4",
+    "name": "Cell 4",
+    "display": "string"
+  },
+  {
+    "key": "cell_5",
+    "name": "Cell 5",
+    "display": "string"
+  },
+  {
+    "key": "cell_6",
+    "name": "Cell 6",
+    "display": "string"
+  },
+  {
+    "key": "cell_7",
+    "name": "Cell 7",
+    "display": "string"
+  },
+  {
+    "key": "cell_8",
+    "name": "Cell 8",
+    "display": "string"
+  },
+  {
+    "key": "cell_9",
+    "name": "Cell 9",
+    "display": "string"
+  },
+  {
+    "key": "cell_10",
+    "name": "Cell 10",
+    "display": "string"
+  },
+  {
+    "key": "cell_11",
+    "name": "Cell 11",
+    "display": "string"
+  },
+  {
+    "key": "cell_12",
+    "name": "Cell 12",
+    "display": "string"
+  },
+  {
+    "key": "cell_13",
+    "name": "Cell 13",
+    "display": "string"
+  },
+  {
+    "key": "cell_14",
+    "name": "Cell 14",
+    "display": "string"
+  },
+  {
+    "key": "cell_15",
+    "name": "Cell 15",
+    "display": "string"
+  },
+  {
+    "key": "cell_16",
+    "name": "Cell 16",
+    "display": "string"
+  },
+  {
+    "key": "cell_17",
+    "name": "Cell 17",
+    "display": "string"
+  },
+  {
+    "key": "cell_18",
+    "name": "Cell 18",
+    "display": "string"
+  },
+  {
+    "key": "cell_19",
+    "name": "Cell 19",
+    "display": "string"
+  },
+  {
+    "key": "cell_20",
+    "name": "Cell 20",
+    "display": "string"
+  },
+  {
+    "key": "cell_21",
+    "name": "Cell 21",
+    "display": "string"
+  },
+  {
+    "key": "cell_22",
+    "name": "Cell 22",
+    "display": "string"
+  },
+  {
+    "key": "cell_23",
+    "name": "Cell 23",
+    "display": "string"
+  },
+  {
+    "key": "cell_24",
+    "name": "Cell 24",
+    "display": "string"
+  },
+  {
+    "key": "cell_25",
+    "name": "Cell 25",
+    "display": "string"
+  },
+  {
+    "key": "cell_26",
+    "name": "Cell 26",
+    "display": "string"
+  },
+  {
+    "key": "cell_27",
+    "name": "Cell 27",
+    "display": "string"
+  },
+  {
+    "key": "cell_28",
+    "name": "Cell 28",
+    "display": "string"
+  },
+  {
+    "key": "cell_29",
+    "name": "Cell 29",
+    "display": "string"
+  },
+  {
+    "key": "cell_30",
+    "name": "Cell 30",
+    "display": "string"
+  },
+  {
+    "key": "cell_31",
+    "name": "Cell 31",
+    "display": "string"
+  },
+  {
+    "key": "cell_32",
+    "name": "Cell 32",
+    "display": "string"
+  },
+  {
+    "key": "cell_33",
+    "name": "Cell 33",
+    "display": "string"
+  },
+  {
+    "key": "cell_34",
+    "name": "Cell 34",
+    "display": "string"
+  },
+  {
+    "key": "cell_35",
+    "name": "Cell 35",
+    "display": "string"
+  },
+  {
+    "key": "cell_36",
+    "name": "Cell 36",
+    "display": "string"
+  },
+  {
+    "key": "cell_37",
+    "name": "Cell 37",
+    "display": "string"
+  },
+  {
+    "key": "cell_38",
+    "name": "Cell 38",
+    "display": "string"
+  },
+  {
+    "key": "cell_39",
+    "name": "Cell 39",
+    "display": "string"
+  },
+  {
+    "key": "cell_40",
+    "name": "Cell 40",
+    "display": "string"
+  },
+  {
+    "key": "cell_41",
+    "name": "Cell 41",
+    "display": "string"
+  },
+  {
+    "key": "cell_42",
+    "name": "Cell 42",
+    "display": "string"
+  },
+  {
+    "key": "cell_43",
+    "name": "Cell 43",
+    "display": "string"
+  },
+  {
+    "key": "cell_44",
+    "name": "Cell 44",
+    "display": "string"
+  },
+  {
+    "key": "cell_45",
+    "name": "Cell 45",
+    "display": "string"
+  },
+  {
+    "key": "cell_46",
+    "name": "Cell 46",
+    "display": "string"
+  },
+  {
+    "key": "cell_47",
+    "name": "Cell 47",
+    "display": "string"
+  },
+  {
+    "key": "cell_48",
+    "name": "Cell 48",
+    "display": "string"
+  },
+  {
+    "key": "cell_49",
+    "name": "Cell 49",
+    "display": "string"
+  },
+  {
+    "key": "cell_50",
+    "name": "Cell 50",
+    "display": "string"
+  },
+  {
+    "key": "cell_51",
+    "name": "Cell 51",
+    "display": "string"
+  },
+  {
+    "key": "cell_52",
+    "name": "Cell 52",
+    "display": "string"
+  },
+  {
+    "key": "cell_53",
+    "name": "Cell 53",
+    "display": "string"
+  },
+  {
+    "key": "cell_54",
+    "name": "Cell 54",
+    "display": "string"
+  },
+  {
+    "key": "cell_55",
+    "name": "Cell 55",
+    "display": "string"
+  },
+  {
+    "key": "cell_56",
+    "name": "Cell 56",
+    "display": "string"
+  },
+  {
+    "key": "cell_57",
+    "name": "Cell 57",
+    "display": "string"
+  },
+  {
+    "key": "cell_58",
+    "name": "Cell 58",
+    "display": "string"
+  },
+  {
+    "key": "cell_59",
+    "name": "Cell 59",
+    "display": "string"
+  },
+  {
+    "key": "cell_60",
+    "name": "Cell 60",
+    "display": "string"
+  },
+  {
+    "key": "cell_61",
+    "name": "Cell 61",
+    "display": "string"
+  },
+  {
+    "key": "cell_62",
+    "name": "Cell 62",
+    "display": "string"
+  },
+  {
+    "key": "cell_63",
+    "name": "Cell 63",
+    "display": "string"
+  },
+  {
+    "key": "cell_64",
+    "name": "Cell 64",
+    "display": "string"
+  },
+  {
+    "key": "cell_65",
+    "name": "Cell 65",
+    "display": "string"
+  },
+  {
+    "key": "cell_66",
+    "name": "Cell 66",
+    "display": "string"
+  },
+  {
+    "key": "cell_67",
+    "name": "Cell 67",
+    "display": "string"
+  },
+  {
+    "key": "cell_68",
+    "name": "Cell 68",
+    "display": "string"
+  },
+  {
+    "key": "cell_69",
+    "name": "Cell 69",
+    "display": "string"
+  },
+  {
+    "key": "cell_70",
+    "name": "Cell 70",
+    "display": "string"
+  },
+  {
+    "key": "cell_71",
+    "name": "Cell 71",
+    "display": "string"
+  },
+  {
+    "key": "cell_72",
+    "name": "Cell 72",
+    "display": "string"
+  },
+  {
+    "key": "cell_73",
+    "name": "Cell 73",
+    "display": "string"
+  },
+  {
+    "key": "cell_74",
+    "name": "Cell 74",
+    "display": "string"
+  },
+  {
+    "key": "cell_75",
+    "name": "Cell 75",
+    "display": "string"
+  },
+  {
+    "key": "cell_76",
+    "name": "Cell 76",
+    "display": "string"
+  },
+  {
+    "key": "cell_77",
+    "name": "Cell 77",
+    "display": "string"
+  },
+  {
+    "key": "cell_78",
+    "name": "Cell 78",
+    "display": "string"
+  },
+  {
+    "key": "cell_79",
+    "name": "Cell 79",
+    "display": "string"
+  },
+  {
+    "key": "cell_80",
+    "name": "Cell 80",
+    "display": "string"
+  },
+  {
+    "key": "cell_81",
+    "name": "Cell 81",
+    "display": "string"
+  },
+  {
+    "key": "cell_82",
+    "name": "Cell 82",
+    "display": "string"
+  },
+  {
+    "key": "cell_83",
+    "name": "Cell 83",
+    "display": "string"
+  },
+  {
+    "key": "cell_84",
+    "name": "Cell 84",
+    "display": "string"
+  },
+  {
+    "key": "cell_85",
+    "name": "Cell 85",
+    "display": "string"
+  },
+  {
+    "key": "cell_86",
+    "name": "Cell 86",
+    "display": "string"
+  },
+  {
+    "key": "cell_87",
+    "name": "Cell 87",
+    "display": "string"
+  },
+  {
+    "key": "cell_88",
+    "name": "Cell 88",
+    "display": "string"
+  },
+  {
+    "key": "cell_89",
+    "name": "Cell 89",
+    "display": "string"
+  },
+  {
+    "key": "cell_90",
+    "name": "Cell 90",
+    "display": "string"
+  },
+  {
+    "key": "cell_91",
+    "name": "Cell 91",
+    "display": "string"
+  },
+  {
+    "key": "cell_92",
+    "name": "Cell 92",
+    "display": "string"
+  },
+  {
+    "key": "cell_93",
+    "name": "Cell 93",
+    "display": "string"
+  },
+  {
+    "key": "cell_94",
+    "name": "Cell 94",
+    "display": "string"
+  },
+  {
+    "key": "cell_95",
+    "name": "Cell 95",
+    "display": "string"
+  },
+  {
+    "key": "cell_96",
+    "name": "Cell 96",
+    "display": "string"
+  },
+  {
+    "key": "cell_97",
+    "name": "Cell 97",
+    "display": "string"
+  },
+  {
+    "key": "cell_98",
+    "name": "Cell 98",
+    "display": "string"
+  },
+  {
+    "key": "cell_99",
+    "name": "Cell 99",
+    "display": "string"
+  },
+  {
+    "key": "cell_100",
+    "name": "Cell 100",
+    "display": "string"
+  },
+  {
+    "key": "cell_101",
+    "name": "Cell 101",
+    "display": "string"
+  },
+  {
+    "key": "cell_102",
+    "name": "Cell 102",
+    "display": "string"
+  },
+  {
+    "key": "cell_103",
+    "name": "Cell 103",
+    "display": "string"
+  },
+  {
+    "key": "cell_104",
+    "name": "Cell 104",
+    "display": "string"
+  },
+  {
+    "key": "cell_105",
+    "name": "Cell 105",
+    "display": "string"
+  },
+  {
+    "key": "cell_106",
+    "name": "Cell 106",
+    "display": "string"
+  },
+  {
+    "key": "cell_107",
+    "name": "Cell 107",
+    "display": "string"
+  },
+  {
+    "key": "cell_108",
+    "name": "Cell 108",
+    "display": "string"
+  },
+  {
+    "key": "cell_109",
+    "name": "Cell 109",
+    "display": "string"
+  },
+  {
+    "key": "cell_110",
+    "name": "Cell 110",
+    "display": "string"
+  },
+  {
+    "key": "cell_111",
+    "name": "Cell 111",
+    "display": "string"
+  },
+  {
+    "key": "cell_112",
+    "name": "Cell 112",
+    "display": "string"
+  },
+  {
+    "key": "cell_113",
+    "name": "Cell 113",
+    "display": "string"
+  },
+  {
+    "key": "cell_114",
+    "name": "Cell 114",
+    "display": "string"
+  },
+  {
+    "key": "cell_115",
+    "name": "Cell 115",
+    "display": "string"
+  },
+  {
+    "key": "cell_116",
+    "name": "Cell 116",
+    "display": "string"
+  },
+  {
+    "key": "cell_117",
+    "name": "Cell 117",
+    "display": "string"
+  },
+  {
+    "key": "cell_118",
+    "name": "Cell 118",
+    "display": "string"
+  },
+  {
+    "key": "cell_119",
+    "name": "Cell 119",
+    "display": "string"
+  },
+  {
+    "key": "cell_120",
+    "name": "Cell 120",
+    "display": "string"
+  },
+  {
+    "key": "cell_121",
+    "name": "Cell 121",
+    "display": "string"
+  },
+  {
+    "key": "cell_122",
+    "name": "Cell 122",
+    "display": "string"
+  },
+  {
+    "key": "cell_123",
+    "name": "Cell 123",
+    "display": "string"
+  },
+  {
+    "key": "cell_124",
+    "name": "Cell 124",
+    "display": "string"
+  },
+  {
+    "key": "cell_125",
+    "name": "Cell 125",
+    "display": "string"
+  },
+  {
+    "key": "cell_126",
+    "name": "Cell 126",
+    "display": "string"
+  },
+  {
+    "key": "cell_127",
+    "name": "Cell 127",
+    "display": "string"
+  },
+  {
+    "key": "cell_128",
+    "name": "Cell 128",
+    "display": "string"
+  },
+  {
+    "key": "hits",
+    "name": "Retrigger Hits",
+    "min": 0,
+    "max": 8,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rate",
+    "name": "Retrigger Rate",
+    "min": 0,
+    "max": 6,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "period",
+    "name": "Cycle Period",
+    "min": 0,
+    "max": 16,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "offset",
+    "name": "Cycle Offset",
+    "min": 0,
+    "max": 16,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "length",
+    "name": "Pattern Length",
+    "min": 1,
+    "max": 64,
+    "default": 16,
+    "display": "int"
+  },
+  {
+    "key": "division",
+    "name": "Step Duration",
+    "min": 0,
+    "max": 6,
+    "default": 3,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "default_vel",
+    "name": "Default Velocity",
+    "min": 1,
+    "max": 127,
+    "default": 100,
+    "display": "int"
+  },
+  {
+    "key": "default_gate",
+    "name": "Default Gate",
+    "min": 1,
+    "max": 200,
+    "default": 80,
+    "display": "int"
+  },
+  {
+    "key": "bend_range",
+    "name": "Bend Range",
+    "min": 1,
+    "max": 24,
+    "default": 2,
+    "display": "int"
+  },
+  {
+    "key": "page",
+    "name": "Rows",
+    "min": 0,
+    "max": 3,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "follow",
+    "name": "Follow",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "view",
+    "name": "Tracks",
+    "options": [
+      "Eight",
+      "Four"
+    ],
+    "default": "Eight"
+  },
+  {
+    "key": "group",
+    "name": "Track Group",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "track_select",
+    "name": "Selected Track",
+    "min": 1,
+    "max": 8,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "length_prev",
+    "name": "length prev",
+    "momentary": true,
+    "step_of": "length",
+    "step_delta": -1
+  },
+  {
+    "key": "length_next",
+    "name": "length next",
+    "momentary": true,
+    "step_of": "length",
+    "step_delta": 1
+  },
+  {
+    "key": "division_prev",
+    "name": "division prev",
+    "momentary": true,
+    "step_of": "division",
+    "step_delta": -1
+  },
+  {
+    "key": "division_next",
+    "name": "division next",
+    "momentary": true,
+    "step_of": "division",
+    "step_delta": 1
+  },
+  {
+    "key": "default_vel_prev",
+    "name": "default_vel prev",
+    "momentary": true,
+    "step_of": "default_vel",
+    "step_delta": -1
+  },
+  {
+    "key": "default_vel_next",
+    "name": "default_vel next",
+    "momentary": true,
+    "step_of": "default_vel",
+    "step_delta": 1
+  },
+  {
+    "key": "default_gate_prev",
+    "name": "default_gate prev",
+    "momentary": true,
+    "step_of": "default_gate",
+    "step_delta": -1
+  },
+  {
+    "key": "default_gate_next",
+    "name": "default_gate next",
+    "momentary": true,
+    "step_of": "default_gate",
+    "step_delta": 1
+  },
+  {
+    "key": "bend_range_prev",
+    "name": "bend_range prev",
+    "momentary": true,
+    "step_of": "bend_range",
+    "step_delta": -1
+  },
+  {
+    "key": "bend_range_next",
+    "name": "bend_range next",
+    "momentary": true,
+    "step_of": "bend_range",
+    "step_delta": 1
+  },
+  {
+    "key": "page_prev",
+    "name": "page prev",
+    "momentary": true,
+    "step_of": "page",
+    "step_delta": -1
+  },
+  {
+    "key": "page_next",
+    "name": "page next",
+    "momentary": true,
+    "step_of": "page",
+    "step_delta": 1
+  },
+  {
+    "key": "group_prev",
+    "name": "group prev",
+    "momentary": true,
+    "step_of": "group",
+    "step_delta": -1
+  },
+  {
+    "key": "group_next",
+    "name": "group next",
+    "momentary": true,
+    "step_of": "group",
+    "step_delta": 1
+  },
+  {
+    "key": "track_select_prev",
+    "name": "track_select prev",
+    "momentary": true,
+    "step_of": "track_select",
+    "step_delta": -1
+  },
+  {
+    "key": "track_select_next",
+    "name": "track_select next",
+    "momentary": true,
+    "step_of": "track_select",
+    "step_delta": 1
+  },
+  {
+    "key": "defaults",
+    "name": "Reset Step Values",
+    "momentary": true
+  },
+  {
+    "key": "undo",
+    "name": "Undo",
+    "momentary": true
+  },
+  {
+    "key": "redo",
+    "name": "Redo",
+    "momentary": true
+  },
+  {
+    "key": "copy_step",
+    "name": "Copy Step",
+    "momentary": true
+  },
+  {
+    "key": "paste_step",
+    "name": "Paste Step",
+    "momentary": true
+  },
+  {
+    "key": "copy_track",
+    "name": "Copy Track",
+    "momentary": true
+  },
+  {
+    "key": "paste_track",
+    "name": "Paste Track",
+    "momentary": true
+  },
+  {
+    "key": "clear_track",
+    "name": "Clear Track",
+    "momentary": true
+  },
+  {
+    "key": "step_down",
+    "name": "Step Down",
+    "momentary": true
+  },
+  {
+    "key": "step_up",
+    "name": "Step Up",
+    "momentary": true
+  },
+  {
+    "key": "track_down",
+    "name": "Track Down",
+    "momentary": true
+  },
+  {
+    "key": "track_up",
+    "name": "Track Up",
+    "momentary": true
+  },
+  {
+    "key": "row_1",
+    "name": "Row 1",
+    "display": "string"
+  },
+  {
+    "key": "row_2",
+    "name": "Row 2",
+    "display": "string"
+  },
+  {
+    "key": "row_3",
+    "name": "Row 3",
+    "display": "string"
+  },
+  {
+    "key": "row_4",
+    "name": "Row 4",
+    "display": "string"
+  },
+  {
+    "key": "row_5",
+    "name": "Row 5",
+    "display": "string"
+  },
+  {
+    "key": "row_6",
+    "name": "Row 6",
+    "display": "string"
+  },
+  {
+    "key": "row_7",
+    "name": "Row 7",
+    "display": "string"
+  },
+  {
+    "key": "row_8",
+    "name": "Row 8",
+    "display": "string"
+  },
+  {
+    "key": "row_9",
+    "name": "Row 9",
+    "display": "string"
+  },
+  {
+    "key": "row_10",
+    "name": "Row 10",
+    "display": "string"
+  },
+  {
+    "key": "row_11",
+    "name": "Row 11",
+    "display": "string"
+  },
+  {
+    "key": "row_12",
+    "name": "Row 12",
+    "display": "string"
+  },
+  {
+    "key": "row_13",
+    "name": "Row 13",
+    "display": "string"
+  },
+  {
+    "key": "row_14",
+    "name": "Row 14",
+    "display": "string"
+  },
+  {
+    "key": "row_15",
+    "name": "Row 15",
+    "display": "string"
+  },
+  {
+    "key": "row_16",
+    "name": "Row 16",
+    "display": "string"
+  },
+  {
+    "key": "widehead_1",
+    "name": "Wide Track 1",
+    "display": "string"
+  },
+  {
+    "key": "widehead_2",
+    "name": "Wide Track 2",
+    "display": "string"
+  },
+  {
+    "key": "widehead_3",
+    "name": "Wide Track 3",
+    "display": "string"
+  },
+  {
+    "key": "widehead_4",
+    "name": "Wide Track 4",
+    "display": "string"
+  },
+  {
+    "key": "wide_1",
+    "name": "Wide Cell 1",
+    "display": "string"
+  },
+  {
+    "key": "wide_2",
+    "name": "Wide Cell 2",
+    "display": "string"
+  },
+  {
+    "key": "wide_3",
+    "name": "Wide Cell 3",
+    "display": "string"
+  },
+  {
+    "key": "wide_4",
+    "name": "Wide Cell 4",
+    "display": "string"
+  },
+  {
+    "key": "wide_5",
+    "name": "Wide Cell 5",
+    "display": "string"
+  },
+  {
+    "key": "wide_6",
+    "name": "Wide Cell 6",
+    "display": "string"
+  },
+  {
+    "key": "wide_7",
+    "name": "Wide Cell 7",
+    "display": "string"
+  },
+  {
+    "key": "wide_8",
+    "name": "Wide Cell 8",
+    "display": "string"
+  },
+  {
+    "key": "wide_9",
+    "name": "Wide Cell 9",
+    "display": "string"
+  },
+  {
+    "key": "wide_10",
+    "name": "Wide Cell 10",
+    "display": "string"
+  },
+  {
+    "key": "wide_11",
+    "name": "Wide Cell 11",
+    "display": "string"
+  },
+  {
+    "key": "wide_12",
+    "name": "Wide Cell 12",
+    "display": "string"
+  },
+  {
+    "key": "wide_13",
+    "name": "Wide Cell 13",
+    "display": "string"
+  },
+  {
+    "key": "wide_14",
+    "name": "Wide Cell 14",
+    "display": "string"
+  },
+  {
+    "key": "wide_15",
+    "name": "Wide Cell 15",
+    "display": "string"
+  },
+  {
+    "key": "wide_16",
+    "name": "Wide Cell 16",
+    "display": "string"
+  },
+  {
+    "key": "wide_17",
+    "name": "Wide Cell 17",
+    "display": "string"
+  },
+  {
+    "key": "wide_18",
+    "name": "Wide Cell 18",
+    "display": "string"
+  },
+  {
+    "key": "wide_19",
+    "name": "Wide Cell 19",
+    "display": "string"
+  },
+  {
+    "key": "wide_20",
+    "name": "Wide Cell 20",
+    "display": "string"
+  },
+  {
+    "key": "wide_21",
+    "name": "Wide Cell 21",
+    "display": "string"
+  },
+  {
+    "key": "wide_22",
+    "name": "Wide Cell 22",
+    "display": "string"
+  },
+  {
+    "key": "wide_23",
+    "name": "Wide Cell 23",
+    "display": "string"
+  },
+  {
+    "key": "wide_24",
+    "name": "Wide Cell 24",
+    "display": "string"
+  },
+  {
+    "key": "wide_25",
+    "name": "Wide Cell 25",
+    "display": "string"
+  },
+  {
+    "key": "wide_26",
+    "name": "Wide Cell 26",
+    "display": "string"
+  },
+  {
+    "key": "wide_27",
+    "name": "Wide Cell 27",
+    "display": "string"
+  },
+  {
+    "key": "wide_28",
+    "name": "Wide Cell 28",
+    "display": "string"
+  },
+  {
+    "key": "wide_29",
+    "name": "Wide Cell 29",
+    "display": "string"
+  },
+  {
+    "key": "wide_30",
+    "name": "Wide Cell 30",
+    "display": "string"
+  },
+  {
+    "key": "wide_31",
+    "name": "Wide Cell 31",
+    "display": "string"
+  },
+  {
+    "key": "wide_32",
+    "name": "Wide Cell 32",
+    "display": "string"
+  },
+  {
+    "key": "wide_33",
+    "name": "Wide Cell 33",
+    "display": "string"
+  },
+  {
+    "key": "wide_34",
+    "name": "Wide Cell 34",
+    "display": "string"
+  },
+  {
+    "key": "wide_35",
+    "name": "Wide Cell 35",
+    "display": "string"
+  },
+  {
+    "key": "wide_36",
+    "name": "Wide Cell 36",
+    "display": "string"
+  },
+  {
+    "key": "wide_37",
+    "name": "Wide Cell 37",
+    "display": "string"
+  },
+  {
+    "key": "wide_38",
+    "name": "Wide Cell 38",
+    "display": "string"
+  },
+  {
+    "key": "wide_39",
+    "name": "Wide Cell 39",
+    "display": "string"
+  },
+  {
+    "key": "wide_40",
+    "name": "Wide Cell 40",
+    "display": "string"
+  },
+  {
+    "key": "wide_41",
+    "name": "Wide Cell 41",
+    "display": "string"
+  },
+  {
+    "key": "wide_42",
+    "name": "Wide Cell 42",
+    "display": "string"
+  },
+  {
+    "key": "wide_43",
+    "name": "Wide Cell 43",
+    "display": "string"
+  },
+  {
+    "key": "wide_44",
+    "name": "Wide Cell 44",
+    "display": "string"
+  },
+  {
+    "key": "wide_45",
+    "name": "Wide Cell 45",
+    "display": "string"
+  },
+  {
+    "key": "wide_46",
+    "name": "Wide Cell 46",
+    "display": "string"
+  },
+  {
+    "key": "wide_47",
+    "name": "Wide Cell 47",
+    "display": "string"
+  },
+  {
+    "key": "wide_48",
+    "name": "Wide Cell 48",
+    "display": "string"
+  },
+  {
+    "key": "wide_49",
+    "name": "Wide Cell 49",
+    "display": "string"
+  },
+  {
+    "key": "wide_50",
+    "name": "Wide Cell 50",
+    "display": "string"
+  },
+  {
+    "key": "wide_51",
+    "name": "Wide Cell 51",
+    "display": "string"
+  },
+  {
+    "key": "wide_52",
+    "name": "Wide Cell 52",
+    "display": "string"
+  },
+  {
+    "key": "wide_53",
+    "name": "Wide Cell 53",
+    "display": "string"
+  },
+  {
+    "key": "wide_54",
+    "name": "Wide Cell 54",
+    "display": "string"
+  },
+  {
+    "key": "wide_55",
+    "name": "Wide Cell 55",
+    "display": "string"
+  },
+  {
+    "key": "wide_56",
+    "name": "Wide Cell 56",
+    "display": "string"
+  },
+  {
+    "key": "wide_57",
+    "name": "Wide Cell 57",
+    "display": "string"
+  },
+  {
+    "key": "wide_58",
+    "name": "Wide Cell 58",
+    "display": "string"
+  },
+  {
+    "key": "wide_59",
+    "name": "Wide Cell 59",
+    "display": "string"
+  },
+  {
+    "key": "wide_60",
+    "name": "Wide Cell 60",
+    "display": "string"
+  },
+  {
+    "key": "wide_61",
+    "name": "Wide Cell 61",
+    "display": "string"
+  },
+  {
+    "key": "wide_62",
+    "name": "Wide Cell 62",
+    "display": "string"
+  },
+  {
+    "key": "wide_63",
+    "name": "Wide Cell 63",
+    "display": "string"
+  },
+  {
+    "key": "wide_64",
+    "name": "Wide Cell 64",
+    "display": "string"
+  },
+  {
+    "key": "nav_up",
+    "name": "Cursor Up",
+    "momentary": true
+  },
+  {
+    "key": "nav_down",
+    "name": "Cursor Down",
+    "momentary": true
+  },
+  {
+    "key": "nav_left",
+    "name": "Cursor Left",
+    "momentary": true
+  },
+  {
+    "key": "nav_right",
+    "name": "Cursor Right",
+    "momentary": true
+  },
+  {
+    "key": "cycle_1",
+    "name": "Cycle 1",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "On"
+  },
+  {
+    "key": "cycle_2",
+    "name": "Cycle 2",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "On"
+  },
+  {
+    "key": "cycle_3",
+    "name": "Cycle 3",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "On"
+  },
+  {
+    "key": "cycle_4",
+    "name": "Cycle 4",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "On"
+  },
+  {
+    "key": "timing",
+    "name": "Microtiming",
+    "min": -50,
+    "max": 50,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "pattern",
+    "name": "Pattern",
+    "min": 1,
+    "max": 8,
+    "default": 1,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "pattern_prev",
+    "name": "pattern prev",
+    "momentary": true,
+    "step_of": "pattern",
+    "step_delta": -1
+  },
+  {
+    "key": "pattern_next",
+    "name": "pattern next",
+    "momentary": true,
+    "step_of": "pattern",
+    "step_delta": 1
+  },
+  {
+    "key": "cycle_btn_1",
+    "name": "Toggle Cycle 1",
+    "momentary": true
+  },
+  {
+    "key": "cycle_btn_2",
+    "name": "Toggle Cycle 2",
+    "momentary": true
+  },
+  {
+    "key": "cycle_btn_3",
+    "name": "Toggle Cycle 3",
+    "momentary": true
+  },
+  {
+    "key": "cycle_btn_4",
+    "name": "Toggle Cycle 4",
+    "momentary": true
+  },
+  {
+    "key": "destination",
+    "name": "MIDI Destination",
+    "min": 0,
+    "max": 25,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "destination_prev",
+    "name": "destination prev",
+    "momentary": true,
+    "step_of": "destination",
+    "step_delta": -1
+  },
+  {
+    "key": "destination_next",
+    "name": "destination next",
+    "momentary": true,
+    "step_of": "destination",
+    "step_delta": 1
+  },
+  {
+    "key": "scale",
+    "name": "Note Scale",
+    "min": 0,
+    "max": 7,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true,
+    "qlink_ticks": 2
+  },
+  {
+    "key": "root",
+    "name": "Scale Root",
+    "min": 0,
+    "max": 11,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true,
+    "qlink_ticks": 2
+  },
+  {
+    "key": "swing",
+    "name": "Swing Global",
+    "min": 50,
+    "max": 75,
+    "default": 50,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "scale_prev",
+    "name": "scale prev",
+    "momentary": true,
+    "step_of": "scale",
+    "step_delta": -1
+  },
+  {
+    "key": "scale_next",
+    "name": "scale next",
+    "momentary": true,
+    "step_of": "scale",
+    "step_delta": 1
+  },
+  {
+    "key": "root_prev",
+    "name": "root prev",
+    "momentary": true,
+    "step_of": "root",
+    "step_delta": -1
+  },
+  {
+    "key": "root_next",
+    "name": "root next",
+    "momentary": true,
+    "step_of": "root",
+    "step_delta": 1
+  },
+  {
+    "key": "swing_prev",
+    "name": "swing prev",
+    "momentary": true,
+    "step_of": "swing",
+    "step_delta": -1
+  },
+  {
+    "key": "swing_next",
+    "name": "swing next",
+    "momentary": true,
+    "step_of": "swing",
+    "step_delta": 1
+  },
+  {
+    "key": "ui_mode",
+    "name": "Editor View",
+    "options": [
+      "Grid",
+      "Step",
+      "Track"
+    ],
+    "default": "Grid"
+  },
+  {
+    "key": "popup_step",
+    "name": "Step Popup",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "popup_track",
+    "name": "Track Popup",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "popup_close",
+    "name": "Close Popup",
+    "momentary": true
+  },
+  {
+    "key": "row_cursor",
+    "name": "Cursor Row",
+    "min": 0,
+    "max": 63,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true,
+    "nudge_pct": 3
+  },
+  {
+    "key": "advance_mode",
+    "name": "Entry Mode",
+    "options": [
+      "Hold",
+      "Advance"
+    ],
+    "default": "Hold"
+  },
+  {
+    "key": "advance_by",
+    "name": "Advance By",
+    "min": 1,
+    "max": 16,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "eu_pulses",
+    "name": "Euclid Pulses",
+    "min": 0,
+    "max": 64,
+    "default": 4,
+    "display": "int"
+  },
+  {
+    "key": "eu_rotate",
+    "name": "Euclid Rotate",
+    "min": 0,
+    "max": 63,
+    "default": 0,
+    "display": "int"
+  },
+  {
+    "key": "eu_note",
+    "name": "Euclid Base Note",
+    "min": 0,
+    "max": 127,
+    "default": 60,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "eu_velocity",
+    "name": "Euclid Velocity",
+    "min": 1,
+    "max": 127,
+    "default": 100,
+    "display": "int"
+  },
+  {
+    "key": "eu_generate",
+    "name": "Generate Euclid",
+    "momentary": true
+  },
+  {
+    "key": "roll_length",
+    "name": "Roll Length",
+    "min": 0,
+    "max": 64,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "roll_end_velocity",
+    "name": "Roll End Velocity",
+    "min": 1,
+    "max": 127,
+    "default": 100,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "advance_by_prev",
+    "name": "advance_by prev",
+    "momentary": true,
+    "step_of": "advance_by",
+    "step_delta": -1
+  },
+  {
+    "key": "advance_by_next",
+    "name": "advance_by next",
+    "momentary": true,
+    "step_of": "advance_by",
+    "step_delta": 1
+  },
+  {
+    "key": "eu_pulses_prev",
+    "name": "eu_pulses prev",
+    "momentary": true,
+    "step_of": "eu_pulses",
+    "step_delta": -1
+  },
+  {
+    "key": "eu_pulses_next",
+    "name": "eu_pulses next",
+    "momentary": true,
+    "step_of": "eu_pulses",
+    "step_delta": 1
+  },
+  {
+    "key": "eu_rotate_prev",
+    "name": "eu_rotate prev",
+    "momentary": true,
+    "step_of": "eu_rotate",
+    "step_delta": -1
+  },
+  {
+    "key": "eu_rotate_next",
+    "name": "eu_rotate next",
+    "momentary": true,
+    "step_of": "eu_rotate",
+    "step_delta": 1
+  },
+  {
+    "key": "eu_note_prev",
+    "name": "eu_note prev",
+    "momentary": true,
+    "step_of": "eu_note",
+    "step_delta": -1
+  },
+  {
+    "key": "eu_note_next",
+    "name": "eu_note next",
+    "momentary": true,
+    "step_of": "eu_note",
+    "step_delta": 1
+  },
+  {
+    "key": "eu_velocity_prev",
+    "name": "eu_velocity prev",
+    "momentary": true,
+    "step_of": "eu_velocity",
+    "step_delta": -1
+  },
+  {
+    "key": "eu_velocity_next",
+    "name": "eu_velocity next",
+    "momentary": true,
+    "step_of": "eu_velocity",
+    "step_delta": 1
+  },
+  {
+    "key": "roll_length_prev",
+    "name": "roll_length prev",
+    "momentary": true,
+    "step_of": "roll_length",
+    "step_delta": -1
+  },
+  {
+    "key": "roll_length_next",
+    "name": "roll_length next",
+    "momentary": true,
+    "step_of": "roll_length",
+    "step_delta": 1
+  },
+  {
+    "key": "roll_end_velocity_prev",
+    "name": "roll_end_velocity prev",
+    "momentary": true,
+    "step_of": "roll_end_velocity",
+    "step_delta": -1
+  },
+  {
+    "key": "roll_end_velocity_next",
+    "name": "roll_end_velocity next",
+    "momentary": true,
+    "step_of": "roll_end_velocity",
+    "step_delta": 1
+  },
+  {
+    "key": "rate_prev",
+    "name": "rate prev",
+    "momentary": true,
+    "step_of": "rate",
+    "step_delta": -1
+  },
+  {
+    "key": "rate_next",
+    "name": "rate next",
+    "momentary": true,
+    "step_of": "rate",
+    "step_delta": 1
+  },
+  {
+    "key": "period_prev",
+    "name": "period prev",
+    "momentary": true,
+    "step_of": "period",
+    "step_delta": -1
+  },
+  {
+    "key": "period_next",
+    "name": "period next",
+    "momentary": true,
+    "step_of": "period",
+    "step_delta": 1
+  },
+  {
+    "key": "pitch_prev",
+    "name": "pitch prev",
+    "momentary": true,
+    "step_of": "pitch",
+    "step_delta": -1
+  },
+  {
+    "key": "pitch_next",
+    "name": "pitch next",
+    "momentary": true,
+    "step_of": "pitch",
+    "step_delta": 1
+  },
+  {
+    "key": "velocity_prev",
+    "name": "velocity prev",
+    "momentary": true,
+    "step_of": "velocity",
+    "step_delta": -1
+  },
+  {
+    "key": "velocity_next",
+    "name": "velocity next",
+    "momentary": true,
+    "step_of": "velocity",
+    "step_delta": 1
+  },
+  {
+    "key": "gate_prev",
+    "name": "gate prev",
+    "momentary": true,
+    "step_of": "gate",
+    "step_delta": -1
+  },
+  {
+    "key": "gate_next",
+    "name": "gate next",
+    "momentary": true,
+    "step_of": "gate",
+    "step_delta": 1
+  },
+  {
+    "key": "timing_prev",
+    "name": "timing prev",
+    "momentary": true,
+    "step_of": "timing",
+    "step_delta": -1
+  },
+  {
+    "key": "timing_next",
+    "name": "timing next",
+    "momentary": true,
+    "step_of": "timing",
+    "step_delta": 1
+  },
+  {
+    "key": "offset_prev",
+    "name": "offset prev",
+    "momentary": true,
+    "step_of": "offset",
+    "step_delta": -1
+  },
+  {
+    "key": "offset_next",
+    "name": "offset next",
+    "momentary": true,
+    "step_of": "offset",
+    "step_delta": 1
+  },
+  {
+    "key": "key_scope",
+    "name": "Scale Scope",
+    "options": [
+      "Track",
+      "Global"
+    ],
+    "default": "Track"
+  },
+  {
+    "key": "input_scale",
+    "name": "Apply Scale to Notes",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "copy_pattern",
+    "name": "Copy Pattern",
+    "momentary": true
+  },
+  {
+    "key": "paste_pattern",
+    "name": "Paste Pattern",
+    "momentary": true
+  },
+  {
+    "key": "velocity_mode",
+    "name": "Track Velocity Mode",
+    "options": [
+      "REC",
+      "SCALE",
+      "FIXED"
+    ],
+    "default": "REC"
+  },
+  {
+    "key": "velocity_scale",
+    "name": "Track Velocity Scale",
+    "min": 1,
+    "max": 200,
+    "default": 100,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "velocity_fixed",
+    "name": "Track Fixed Velocity",
+    "min": 1,
+    "max": 127,
+    "default": 100,
+    "display": "int"
+  },
+  {
+    "key": "velocity_scale_prev",
+    "name": "velocity_scale prev",
+    "momentary": true,
+    "step_of": "velocity_scale",
+    "step_delta": -1
+  },
+  {
+    "key": "velocity_scale_next",
+    "name": "velocity_scale next",
+    "momentary": true,
+    "step_of": "velocity_scale",
+    "step_delta": 1
+  },
+  {
+    "key": "velocity_fixed_prev",
+    "name": "velocity_fixed prev",
+    "momentary": true,
+    "step_of": "velocity_fixed",
+    "step_delta": -1
+  },
+  {
+    "key": "velocity_fixed_next",
+    "name": "velocity_fixed next",
+    "momentary": true,
+    "step_of": "velocity_fixed",
+    "step_delta": 1
+  },
+  {
+    "key": "launch_target",
+    "name": "Target Pattern",
+    "min": 1,
+    "max": 8,
+    "default": 2,
+    "display": "int"
+  },
+  {
+    "key": "launch_mode",
+    "name": "Pattern Transition",
+    "options": [
+      "Instant",
+      "End Bar",
+      "Morph"
+    ],
+    "default": "Instant"
+  },
+  {
+    "key": "launch_bars",
+    "name": "Morph Bars",
+    "options": [
+      "1",
+      "2",
+      "4",
+      "8"
+    ],
+    "default": "1"
+  },
+  {
+    "key": "launch_seed",
+    "name": "Morph Seed",
+    "min": 1,
+    "max": 255,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "launch_go",
+    "name": "Launch Pattern",
+    "momentary": true
+  },
+  {
+    "key": "launch_cancel",
+    "name": "Cancel Transition",
+    "momentary": true
+  },
+  {
+    "key": "launch_shuffle",
+    "name": "New Seed",
+    "momentary": true
+  },
+  {
+    "key": "launch_status",
+    "name": "Transition Status",
+    "display": "string"
+  },
+  {
+    "key": "launch_target_prev",
+    "name": "launch_target prev",
+    "momentary": true,
+    "step_of": "launch_target",
+    "step_delta": -1
+  },
+  {
+    "key": "launch_target_next",
+    "name": "launch_target next",
+    "momentary": true,
+    "step_of": "launch_target",
+    "step_delta": 1
+  },
+  {
+    "key": "launch_seed_prev",
+    "name": "launch_seed prev",
+    "momentary": true,
+    "step_of": "launch_seed",
+    "step_delta": -1
+  },
+  {
+    "key": "launch_seed_next",
+    "name": "launch_seed next",
+    "momentary": true,
+    "step_of": "launch_seed",
+    "step_delta": 1
+  },
+  {
+    "key": "track_page",
+    "name": "Track Popup Page",
+    "options": [
+      "TRACK",
+      "TOOLS"
+    ],
+    "default": "TRACK"
+  },
+  {
+    "key": "screen_mode",
+    "name": "Screen Visibility",
+    "options": [
+      "Grid",
+      "Step",
+      "Track",
+      "Tools"
+    ],
+    "default": "Grid"
+  },
+  {
+    "key": "rule_page",
+    "name": "Rule Page",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_slot",
+    "name": "Selected Rule",
+    "min": 1,
+    "max": 16,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "rule_view",
+    "name": "Rule Controls",
+    "options": [
+      "Rule",
+      "When",
+      "Range"
+    ],
+    "default": "Rule"
+  },
+  {
+    "key": "rule_enabled",
+    "name": "Rule Enabled",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "rule_action",
+    "name": "Rule Action",
+    "min": 0,
+    "max": 6,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_source",
+    "name": "Rule Source Track",
+    "min": 1,
+    "max": 8,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "rule_target",
+    "name": "Rule Target Track",
+    "min": 1,
+    "max": 8,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "rule_amount",
+    "name": "Rule Amount",
+    "min": 0,
+    "max": 100,
+    "default": 0,
+    "display": "int"
+  },
+  {
+    "key": "rule_chance",
+    "name": "Rule Chance",
+    "min": 0,
+    "max": 100,
+    "default": 100,
+    "display": "int"
+  },
+  {
+    "key": "rule_interval",
+    "name": "Rule Interval",
+    "min": -127,
+    "max": 127,
+    "default": 0,
+    "display": "int",
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_int_unit",
+    "name": "Interval Unit",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_pitch",
+    "name": "Rule Pitch Mode",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_contour",
+    "name": "Contour Direction",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_every",
+    "name": "Rule Every",
+    "min": 1,
+    "max": 64,
+    "default": 1,
+    "display": "int",
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_every_unit",
+    "name": "Every Unit",
+    "min": 0,
+    "max": 6,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_for",
+    "name": "Rule Duration",
+    "min": 1,
+    "max": 64,
+    "default": 1,
+    "display": "int",
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_for_unit",
+    "name": "Duration Unit",
+    "min": 0,
+    "max": 6,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_offset",
+    "name": "Rule Offset",
+    "min": 0,
+    "max": 64,
+    "default": 0,
+    "display": "int",
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_offset_unit",
+    "name": "Offset Unit",
+    "min": 0,
+    "max": 6,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_clock",
+    "name": "Rule Step Clock",
+    "min": 1,
+    "max": 8,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "rule_apply",
+    "name": "Apply Rule Edit",
+    "min": 0,
+    "max": 2,
+    "default": 2,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_source_mode",
+    "name": "Source Mode",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_seed",
+    "name": "Rule Seed",
+    "min": 1,
+    "max": 65535,
+    "default": 1,
+    "display": "int",
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_vary",
+    "name": "Rule Variation",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_vary_every",
+    "name": "Variation Every",
+    "min": 1,
+    "max": 64,
+    "default": 1,
+    "display": "int",
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_vary_unit",
+    "name": "Variation Unit",
+    "min": 0,
+    "max": 6,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_low",
+    "name": "Lowest Rule Note",
+    "min": 0,
+    "max": 127,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true,
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_high",
+    "name": "Highest Rule Note",
+    "min": 0,
+    "max": 127,
+    "default": 127,
+    "display": "int",
+    "dynamic_display": true,
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_status",
+    "name": "Rule Status",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_1",
+    "name": "Rule Line 1",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_2",
+    "name": "Rule Line 2",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_3",
+    "name": "Rule Line 3",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_4",
+    "name": "Rule Line 4",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_5",
+    "name": "Rule Line 5",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_6",
+    "name": "Rule Line 6",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_7",
+    "name": "Rule Line 7",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_8",
+    "name": "Rule Line 8",
+    "display": "string"
+  },
+  {
+    "key": "rule_page_prev",
+    "name": "rule_page prev",
+    "momentary": true,
+    "step_of": "rule_page",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_page_next",
+    "name": "rule_page next",
+    "momentary": true,
+    "step_of": "rule_page",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_slot_prev",
+    "name": "rule_slot prev",
+    "momentary": true,
+    "step_of": "rule_slot",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_slot_next",
+    "name": "rule_slot next",
+    "momentary": true,
+    "step_of": "rule_slot",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_source_prev",
+    "name": "rule_source prev",
+    "momentary": true,
+    "step_of": "rule_source",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_source_next",
+    "name": "rule_source next",
+    "momentary": true,
+    "step_of": "rule_source",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_target_prev",
+    "name": "rule_target prev",
+    "momentary": true,
+    "step_of": "rule_target",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_target_next",
+    "name": "rule_target next",
+    "momentary": true,
+    "step_of": "rule_target",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_action_prev",
+    "name": "rule_action prev",
+    "momentary": true,
+    "step_of": "rule_action",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_action_next",
+    "name": "rule_action next",
+    "momentary": true,
+    "step_of": "rule_action",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_amount_prev",
+    "name": "rule_amount prev",
+    "momentary": true,
+    "step_of": "rule_amount",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_amount_next",
+    "name": "rule_amount next",
+    "momentary": true,
+    "step_of": "rule_amount",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_chance_prev",
+    "name": "rule_chance prev",
+    "momentary": true,
+    "step_of": "rule_chance",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_chance_next",
+    "name": "rule_chance next",
+    "momentary": true,
+    "step_of": "rule_chance",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_interval_prev",
+    "name": "rule_interval prev",
+    "momentary": true,
+    "step_of": "rule_interval",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_interval_next",
+    "name": "rule_interval next",
+    "momentary": true,
+    "step_of": "rule_interval",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_int_unit_prev",
+    "name": "rule_int_unit prev",
+    "momentary": true,
+    "step_of": "rule_int_unit",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_int_unit_next",
+    "name": "rule_int_unit next",
+    "momentary": true,
+    "step_of": "rule_int_unit",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_pitch_prev",
+    "name": "rule_pitch prev",
+    "momentary": true,
+    "step_of": "rule_pitch",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_pitch_next",
+    "name": "rule_pitch next",
+    "momentary": true,
+    "step_of": "rule_pitch",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_contour_prev",
+    "name": "rule_contour prev",
+    "momentary": true,
+    "step_of": "rule_contour",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_contour_next",
+    "name": "rule_contour next",
+    "momentary": true,
+    "step_of": "rule_contour",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_seed_prev",
+    "name": "rule_seed prev",
+    "momentary": true,
+    "step_of": "rule_seed",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_seed_next",
+    "name": "rule_seed next",
+    "momentary": true,
+    "step_of": "rule_seed",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_every_prev",
+    "name": "rule_every prev",
+    "momentary": true,
+    "step_of": "rule_every",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_every_next",
+    "name": "rule_every next",
+    "momentary": true,
+    "step_of": "rule_every",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_every_unit_prev",
+    "name": "rule_every_unit prev",
+    "momentary": true,
+    "step_of": "rule_every_unit",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_every_unit_next",
+    "name": "rule_every_unit next",
+    "momentary": true,
+    "step_of": "rule_every_unit",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_for_prev",
+    "name": "rule_for prev",
+    "momentary": true,
+    "step_of": "rule_for",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_for_next",
+    "name": "rule_for next",
+    "momentary": true,
+    "step_of": "rule_for",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_for_unit_prev",
+    "name": "rule_for_unit prev",
+    "momentary": true,
+    "step_of": "rule_for_unit",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_for_unit_next",
+    "name": "rule_for_unit next",
+    "momentary": true,
+    "step_of": "rule_for_unit",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_offset_prev",
+    "name": "rule_offset prev",
+    "momentary": true,
+    "step_of": "rule_offset",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_offset_next",
+    "name": "rule_offset next",
+    "momentary": true,
+    "step_of": "rule_offset",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_offset_unit_prev",
+    "name": "rule_offset_unit prev",
+    "momentary": true,
+    "step_of": "rule_offset_unit",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_offset_unit_next",
+    "name": "rule_offset_unit next",
+    "momentary": true,
+    "step_of": "rule_offset_unit",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_clock_prev",
+    "name": "rule_clock prev",
+    "momentary": true,
+    "step_of": "rule_clock",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_clock_next",
+    "name": "rule_clock next",
+    "momentary": true,
+    "step_of": "rule_clock",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_apply_prev",
+    "name": "rule_apply prev",
+    "momentary": true,
+    "step_of": "rule_apply",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_apply_next",
+    "name": "rule_apply next",
+    "momentary": true,
+    "step_of": "rule_apply",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_source_mode_prev",
+    "name": "rule_source_mode prev",
+    "momentary": true,
+    "step_of": "rule_source_mode",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_source_mode_next",
+    "name": "rule_source_mode next",
+    "momentary": true,
+    "step_of": "rule_source_mode",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_vary_prev",
+    "name": "rule_vary prev",
+    "momentary": true,
+    "step_of": "rule_vary",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_vary_next",
+    "name": "rule_vary next",
+    "momentary": true,
+    "step_of": "rule_vary",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_vary_every_prev",
+    "name": "rule_vary_every prev",
+    "momentary": true,
+    "step_of": "rule_vary_every",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_vary_every_next",
+    "name": "rule_vary_every next",
+    "momentary": true,
+    "step_of": "rule_vary_every",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_vary_unit_prev",
+    "name": "rule_vary_unit prev",
+    "momentary": true,
+    "step_of": "rule_vary_unit",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_vary_unit_next",
+    "name": "rule_vary_unit next",
+    "momentary": true,
+    "step_of": "rule_vary_unit",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_low_prev",
+    "name": "rule_low prev",
+    "momentary": true,
+    "step_of": "rule_low",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_low_next",
+    "name": "rule_low next",
+    "momentary": true,
+    "step_of": "rule_low",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_high_prev",
+    "name": "rule_high prev",
+    "momentary": true,
+    "step_of": "rule_high",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_high_next",
+    "name": "rule_high next",
+    "momentary": true,
+    "step_of": "rule_high",
+    "step_delta": 1
+  },
+  {
+    "key": "ruleline_9",
+    "name": "Rule Cell 9",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_10",
+    "name": "Rule Cell 10",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_11",
+    "name": "Rule Cell 11",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_12",
+    "name": "Rule Cell 12",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_13",
+    "name": "Rule Cell 13",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_14",
+    "name": "Rule Cell 14",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_15",
+    "name": "Rule Cell 15",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_16",
+    "name": "Rule Cell 16",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_17",
+    "name": "Rule Cell 17",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_18",
+    "name": "Rule Cell 18",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_19",
+    "name": "Rule Cell 19",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_20",
+    "name": "Rule Cell 20",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_21",
+    "name": "Rule Cell 21",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_22",
+    "name": "Rule Cell 22",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_23",
+    "name": "Rule Cell 23",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_24",
+    "name": "Rule Cell 24",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_25",
+    "name": "Rule Cell 25",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_26",
+    "name": "Rule Cell 26",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_27",
+    "name": "Rule Cell 27",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_28",
+    "name": "Rule Cell 28",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_29",
+    "name": "Rule Cell 29",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_30",
+    "name": "Rule Cell 30",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_31",
+    "name": "Rule Cell 31",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_32",
+    "name": "Rule Cell 32",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_33",
+    "name": "Rule Cell 33",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_34",
+    "name": "Rule Cell 34",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_35",
+    "name": "Rule Cell 35",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_36",
+    "name": "Rule Cell 36",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_37",
+    "name": "Rule Cell 37",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_38",
+    "name": "Rule Cell 38",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_39",
+    "name": "Rule Cell 39",
+    "display": "string"
+  },
+  {
+    "key": "ruleline_40",
+    "name": "Rule Cell 40",
+    "display": "string"
+  },
+  {
+    "key": "rule_groove_amount",
+    "name": "Avoid or Lock",
+    "min": -100,
+    "max": 100,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true,
+    "nudge_pct": 3
+  },
+  {
+    "key": "rule_reach",
+    "name": "Rule Reach",
+    "min": 0,
+    "max": 8,
+    "default": 1,
+    "display": "int"
+  },
+  {
+    "key": "rule_reach_unit",
+    "name": "Reach Unit",
+    "min": 0,
+    "max": 2,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_direction",
+    "name": "Timing Direction",
+    "min": 0,
+    "max": 2,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "rule_groove_amount_prev",
+    "name": "rule_groove_amount prev",
+    "momentary": true,
+    "step_of": "rule_groove_amount",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_groove_amount_next",
+    "name": "rule_groove_amount next",
+    "momentary": true,
+    "step_of": "rule_groove_amount",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_reach_prev",
+    "name": "rule_reach prev",
+    "momentary": true,
+    "step_of": "rule_reach",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_reach_next",
+    "name": "rule_reach next",
+    "momentary": true,
+    "step_of": "rule_reach",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_reach_unit_prev",
+    "name": "rule_reach_unit prev",
+    "momentary": true,
+    "step_of": "rule_reach_unit",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_reach_unit_next",
+    "name": "rule_reach_unit next",
+    "momentary": true,
+    "step_of": "rule_reach_unit",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_direction_prev",
+    "name": "rule_direction prev",
+    "momentary": true,
+    "step_of": "rule_direction",
+    "step_delta": -1
+  },
+  {
+    "key": "rule_direction_next",
+    "name": "rule_direction next",
+    "momentary": true,
+    "step_of": "rule_direction",
+    "step_delta": 1
+  },
+  {
+    "key": "rule_summary",
+    "name": "Rule Summary",
+    "display": "string"
+  },
+  {
+    "key": "rule_schedule",
+    "name": "Rule Schedule",
+    "display": "string"
+  },
+  {
+    "key": "rule_panel_status",
+    "name": "Rule Panel Status",
+    "display": "string"
+  },
+  {
+    "key": "rule_lamp",
+    "name": "Rule Lamp",
+    "min": 0,
+    "max": 4,
+    "default": 0,
+    "display": "int"
+  },
+  {
+    "key": "rule_groove_view",
+    "name": "Avoid / Lock Visible",
+    "options": [
+      "Off",
+      "On",
+      "Hidden"
+    ],
+    "default": "Off"
+  }
+]

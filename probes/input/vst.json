@@ -1,0 +1,14 @@
+{
+  "name": "TrackerBoy Input Probe",
+  "vendor": "johnny",
+  "uid": "TBIQ",
+  "version": 400,
+  "so": "trackerboy-input-probe.so",
+  "params": "params.json",
+  "layout": "layout.conf",
+  "skin_post": "skin_post.py",
+  "defines": {"WRAP_TRACE": 1},
+  "cc": false,
+  "nrpn": false,
+  "build": {"root": ".", "sources": ["probe.c", "trace.c"], "libs": ["-lm"]}
+}

@@ -1,0 +1,834 @@
+#define _POSIX_C_SOURCE 200809L
+#include "mpc_ext_client.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MPC_TICKS_PER_STEP 240 /* 960 PPQ / 4 (16th note) */
+
+static void lane_clear(TbMpcLane *l) {
+    memset(l, 0, sizeof *l);
+    l->length = 16;
+    for (int s = 0; s < TB_MPC_EXT_MAX_STEPS; ++s) {
+        l->step[s].count = 0;
+        for (int v = 0; v < TB_MPC_EXT_MAX_VOICES; ++v) l->step[s].voice[v].note = -1;
+    }
+}
+
+static int clamp_i(int v, int lo, int hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static int contains_ci(const char *haystack, const char *needle) {
+    if (!haystack || !needle || !*needle) return 0;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) return 1;
+    }
+    return 0;
+}
+
+void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
+                          int64_t len_ticks, const TbMpcRawNote *notes,
+                          uint32_t note_count, TbMpcLane *out_lane) {
+    lane_clear(out_lane);
+    out_lane->valid = 1;
+    out_lane->mpc_col = mpc_col;
+    out_lane->has_clip = (uint8_t)(has_clip ? 1 : 0);
+    out_lane->state = state;
+    out_lane->note_count = note_count;
+
+    int steps = 16;
+    if (len_ticks > 0) {
+        int64_t rounded = (len_ticks + (MPC_TICKS_PER_STEP / 2)) / MPC_TICKS_PER_STEP;
+        if (rounded < 1) rounded = 1;
+        if (rounded > TB_MPC_EXT_MAX_STEPS) rounded = TB_MPC_EXT_MAX_STEPS;
+        steps = (int)rounded;
+    }
+    out_lane->length = (uint8_t)steps;
+
+    uint32_t overflow = 0;
+    for (uint32_t i = 0; i < note_count; ++i) {
+        const TbMpcRawNote *rn = &notes[i];
+        int64_t raw_step = (rn->tick >= 0)
+            ? (rn->tick + (MPC_TICKS_PER_STEP / 2)) / MPC_TICKS_PER_STEP
+            : 0;
+        if (raw_step < 0) raw_step = 0;
+        if (raw_step >= TB_MPC_EXT_MAX_STEPS) continue;
+        int s = (int)raw_step;
+
+        TbMpcCell *cell = &out_lane->step[s];
+        if (cell->count >= TB_MPC_EXT_MAX_VOICES) {
+            overflow++;
+            continue;
+        }
+
+        int64_t off_ticks = rn->tick - (int64_t)s * MPC_TICKS_PER_STEP;
+        int tick_off = clamp_i((int)off_ticks, -120, 119);
+        int timing_pct = clamp_i((int)lround((double)tick_off * 100.0 / (double)MPC_TICKS_PER_STEP), -50, 50);
+        int gate_pct = rn->length > 0
+            ? clamp_i((int)lround((double)rn->length * 100.0 / (double)MPC_TICKS_PER_STEP), 1, 200)
+            : 100;
+
+        TbMpcVoice v;
+        memset(&v, 0, sizeof v);
+        v.note = (int16_t)(rn->note & 0x7fu);
+        v.velocity = rn->vel ? rn->vel : 1;
+        v.gate = (uint8_t)gate_pct;
+        v.prob = rn->prob <= 100 ? rn->prob : 100;
+        v.timing = (int8_t)timing_pct;
+        v.timing_set = (uint8_t)(tick_off != 0 ? 1 : 0);
+        v.tick_off = (int16_t)tick_off;
+
+        /* Insert sorted ascending by pitch so voice[0] is always the lowest/root note. */
+        unsigned pos = cell->count;
+        while (pos > 0 && cell->voice[pos - 1].note > v.note) {
+            cell->voice[pos] = cell->voice[pos - 1];
+            pos--;
+        }
+        cell->voice[pos] = v;
+        cell->count++;
+    }
+    out_lane->overflow = overflow;
+}
+
+/* --------------------------------------------------------------------------
+ * Unix domain socket client I/O (runs ONLY on the low-priority poller thread)
+ * -------------------------------------------------------------------------- */
+static void close_sock(TbMpcExt *c) {
+    if (c->fd >= 0) {
+        close(c->fd);
+        c->fd = -1;
+    }
+}
+
+static int ensure_connected(TbMpcExt *c) {
+    if (c->fd >= 0) return 1;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+
+    struct timeval tv = { 0, 500000 }; /* 500 ms timeout */
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+#ifdef SO_NOSIGPIPE
+    { int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); }
+#endif
+
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", c->sock_path);
+
+    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        close(fd);
+        return 0;
+    }
+    c->fd = fd;
+    return 1;
+}
+
+static int send_line(int fd, const char *s) {
+    size_t len = strlen(s), sent = 0;
+#ifdef MSG_NOSIGNAL
+    int flags = MSG_NOSIGNAL;
+#else
+    int flags = 0;
+#endif
+    while (sent < len) {
+        ssize_t n = send(fd, s + sent, len - sent, flags);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return 0;
+        }
+        if (n == 0) return 0;
+        sent += (size_t)n;
+    }
+    return 1;
+}
+
+static int recv_line(int fd, char *buf, size_t cap) {
+    size_t n = 0;
+    while (n + 1 < cap) {
+        char ch = 0;
+        ssize_t r = recv(fd, &ch, 1, 0);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (r == 0) return n > 0 ? (int)n : -1;
+        if (ch == '\n') break;
+        if (ch != '\r') buf[n++] = ch;
+    }
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static int parse_u32_kv(const char *line, const char *key, uint32_t *out) {
+    const char *p = strstr(line, key);
+    if (!p) return 0;
+    p += strlen(key);
+    char *end = NULL;
+    unsigned long v = strtoul(p, &end, 10);
+    if (end == p) return 0;
+    *out = (uint32_t)v;
+    return 1;
+}
+
+static int parse_i32_kv(const char *line, const char *key, int32_t *out) {
+    const char *p = strstr(line, key);
+    if (!p) return 0;
+    p += strlen(key);
+    char *end = NULL;
+    long v = strtol(p, &end, 10);
+    if (end == p) return 0;
+    *out = (int32_t)v;
+    return 1;
+}
+
+static int parse_i64_kv(const char *line, const char *key, int64_t *out) {
+    const char *p = strstr(line, key);
+    if (!p) return 0;
+    p += strlen(key);
+    char *end = NULL;
+    long long v = strtoll(p, &end, 10);
+    if (end == p) return 0;
+    *out = (int64_t)v;
+    return 1;
+}
+
+static void parse_str_kv(const char *line, const char *key, char *out, size_t cap) {
+    const char *p = strstr(line, key);
+    if (!p || cap < 2) return;
+    p += strlen(key);
+    size_t i = 0;
+    while (p[i] && p[i] != ' ' && p[i] != '\t' && i + 1 < cap) {
+        out[i] = p[i];
+        i++;
+    }
+    out[i] = '\0';
+}
+
+static void parse_quoted_kv(const char *line, const char *key, char *out, size_t cap) {
+    if (!out || cap < 2) return;
+    out[0] = '\0';
+    const char *p = strstr(line, key);
+    if (!p) return;
+    p += strlen(key);
+    if (*p != '"') return;
+    p++;
+    size_t i = 0;
+    while (p[i] && p[i] != '"' && i + 1 < cap) {
+        out[i] = p[i];
+        i++;
+    }
+    out[i] = '\0';
+}
+
+typedef struct {
+    int  present;
+    int  skip;    /* 1 for audio tracks and TrackBoy's own host track */
+    int  is_self; /* 1 for TrackBoy's own host track */
+    char type[12];
+    char name[32];
+    char plugin[32];
+} TrackMeta;
+
+typedef struct {
+    int      present;
+    uint32_t state;
+    uint32_t notes;
+    int64_t  len_ticks;
+} ListedSlot;
+
+static int read_clip_notes(int fd, uint32_t col, uint32_t row,
+                           TbMpcRawNote *out, uint32_t cap, uint32_t *out_count) {
+    char cmd[64], line[256];
+    snprintf(cmd, sizeof cmd, "READ %u %u\n", col, row);
+    if (!send_line(fd, cmd)) return 0;
+
+    uint32_t n = 0;
+    while (1) {
+        if (recv_line(fd, line, sizeof line) < 0) return 0;
+        if (!strncmp(line, "END", 3)) break;
+        if (!strncmp(line, "ERR", 3)) return 1;
+        if (!strncmp(line, "NOTE ", 5) && n < cap) {
+            int64_t tick = 0, len = 240;
+            uint32_t note = 0, vel = 100, prob = 100;
+            if (parse_i64_kv(line, "tick=", &tick) &&
+                parse_u32_kv(line, "note=", &note)) {
+                (void)parse_u32_kv(line, "vel=", &vel);
+                (void)parse_i64_kv(line, "len=", &len);
+                (void)parse_u32_kv(line, "prob=", &prob);
+                out[n].tick = tick;
+                out[n].length = len;
+                out[n].note = (uint8_t)(note & 0x7fu);
+                out[n].vel = (uint8_t)(vel > 127 ? 127 : vel);
+                out[n].prob = (uint8_t)(prob > 100 ? 100 : prob);
+                n++;
+            }
+        }
+    }
+    *out_count = n;
+    return 1;
+}
+
+typedef struct {
+    int      valid;
+    uint32_t epoch;
+    uint32_t rev;
+    uint32_t row;
+} PollCache;
+
+/* Returns: 1 = refreshed *next, 2 = unchanged (keep existing snap), 0 = offline/error */
+static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
+    if (!ensure_connected(c)) return 0;
+
+    char line[512];
+    if (!send_line(c->fd, "HELLO\n") || recv_line(c->fd, line, sizeof line) < 0) {
+        close_sock(c);
+        if (!ensure_connected(c)) return 0;
+        if (!send_line(c->fd, "HELLO\n") || recv_line(c->fd, line, sizeof line) < 0) {
+            close_sock(c);
+            return 0;
+        }
+    }
+    if (strncmp(line, "OK ", 3) != 0) return 0;
+
+    uint32_t proto = 1, epoch = 0, rev = 0, ready = 0, mpc_cols = 0, mpc_rows = 0;
+    int32_t sel_col = -1, sel_row = -1;
+    char fw[24] = "";
+    (void)parse_u32_kv(line, "proto=", &proto);
+    (void)parse_u32_kv(line, "epoch=", &epoch);
+    (void)parse_u32_kv(line, "rev=", &rev);
+    (void)parse_u32_kv(line, "ready=", &ready);
+    (void)parse_u32_kv(line, "cols=", &mpc_cols);
+    (void)parse_u32_kv(line, "rows=", &mpc_rows);
+    (void)parse_i32_kv(line, "sel_col=", &sel_col);
+    (void)parse_i32_kv(line, "sel_row=", &sel_row);
+    parse_str_kv(line, "fw=", fw, sizeof fw);
+    if (!ready) return 0;
+
+    unsigned target_row = atomic_load_explicit(&c->target_row, memory_order_relaxed);
+    if (target_row > 7u) target_row = 7u;
+
+    /* Fast path on v2 bridge: single change counter check -> zero TRACKS/LIST/READ! */
+    if (proto >= 2u && rev > 0u && cache->valid &&
+        cache->epoch == epoch && cache->rev == rev && cache->row == target_row) {
+        return 2;
+    }
+
+    memset(next, 0, sizeof *next);
+    next->proto = proto;
+    next->epoch = epoch;
+    next->rev = rev;
+    next->mpc_cols = mpc_cols;
+    next->mpc_rows = mpc_rows;
+    next->sel_col = sel_col;
+    next->sel_row = sel_row;
+    next->row = target_row;
+    snprintf(next->fw, sizeof next->fw, "%s", fw);
+    for (int i = 0; i < TB_MPC_EXT_MAX_COLS; ++i) lane_clear(&next->lane[i]);
+
+    TrackMeta meta[TB_MPC_EXT_MAX_TRACKS];
+    memset(meta, 0, sizeof meta);
+
+    if (proto >= 2u) {
+        if (!send_line(c->fd, "TRACKS\n")) { close_sock(c); return 0; }
+        while (1) {
+            if (recv_line(c->fd, line, sizeof line) < 0) { close_sock(c); return 0; }
+            if (!strncmp(line, "END", 3)) break;
+            if (!strncmp(line, "ERR", 3)) break;
+            if (!strncmp(line, "TRACK ", 6)) {
+                uint32_t col = 0;
+                if (!parse_u32_kv(line, "col=", &col) || col >= TB_MPC_EXT_MAX_TRACKS) continue;
+                meta[col].present = 1;
+                parse_str_kv(line, "type=", meta[col].type, sizeof meta[col].type);
+                parse_quoted_kv(line, "name=", meta[col].name, sizeof meta[col].name);
+                parse_quoted_kv(line, "plugin=", meta[col].plugin, sizeof meta[col].plugin);
+                int is_self = contains_ci(meta[col].plugin, "TrackBoy") ||
+                              contains_ci(meta[col].plugin, "TrackerBoy") ||
+                              contains_ci(meta[col].name, "TrackBoy") ||
+                              contains_ci(meta[col].name, "TrackerBoy");
+                if (is_self) {
+                    meta[col].is_self = 1;
+                    meta[col].skip = 1;
+                } else if (strcmp(meta[col].type, "audio") == 0) {
+                    meta[col].skip = 1;
+                }
+            }
+        }
+    }
+
+    if (!send_line(c->fd, "LIST\n")) { close_sock(c); return 0; }
+
+    ListedSlot row_slots[TB_MPC_EXT_MAX_TRACKS];
+    ListedSlot row0_slots[TB_MPC_EXT_MAX_TRACKS];
+    memset(row_slots, 0, sizeof row_slots);
+    memset(row0_slots, 0, sizeof row0_slots);
+
+    while (1) {
+        if (recv_line(c->fd, line, sizeof line) < 0) { close_sock(c); return 0; }
+        if (!strncmp(line, "END", 3)) break;
+        if (!strncmp(line, "ERR", 3)) return 0;
+        if (!strncmp(line, "CLIP ", 5)) {
+            uint32_t col = 0, row = 0, st = 0, notes = 0;
+            int64_t len = 0;
+            if (!parse_u32_kv(line, "col=", &col) || !parse_u32_kv(line, "row=", &row)) continue;
+            (void)parse_u32_kv(line, "state=", &st);
+            (void)parse_u32_kv(line, "notes=", &notes);
+            (void)parse_i64_kv(line, "len=", &len);
+            if (col < TB_MPC_EXT_MAX_TRACKS) {
+                if (row == target_row) {
+                    row_slots[col].present = 1;
+                    row_slots[col].state = st;
+                    row_slots[col].notes = notes;
+                    row_slots[col].len_ticks = len;
+                }
+                if (row == 0u) {
+                    row0_slots[col].present = 1;
+                    row0_slots[col].state = st;
+                    row0_slots[col].notes = notes;
+                    row0_slots[col].len_ticks = len;
+                }
+            }
+        }
+    }
+
+    TbMpcRawNote raw[TB_MPC_EXT_MAX_NOTES];
+    uint32_t max_tracks = mpc_cols < TB_MPC_EXT_MAX_TRACKS ? mpc_cols : TB_MPC_EXT_MAX_TRACKS;
+
+    /* Cache any stray notes recorded on TrackBoy's own host track (row 0) so playback
+     * of the host track never gets self-recorded into another track. Zero RPCs when empty. */
+    for (uint32_t col = 0; col < max_tracks; ++col) {
+        if (!meta[col].is_self) continue;
+        if (row0_slots[col].present && row0_slots[col].notes > 0) {
+            uint32_t nself = 0;
+            if (!read_clip_notes(c->fd, col, 0u, raw, TB_MPC_EXT_MAX_SELF, &nself)) {
+                close_sock(c);
+                return 0;
+            }
+            next->self_len_ticks = row0_slots[col].len_ticks > 0 ? row0_slots[col].len_ticks : 3840;
+            for (uint32_t i = 0; i < nself && next->self_note_count < TB_MPC_EXT_MAX_SELF; ++i) {
+                TbMpcSelfNote *sn = &next->self_note[next->self_note_count++];
+                sn->tick = raw[i].tick;
+                sn->note = raw[i].note;
+                sn->vel = raw[i].vel;
+            }
+        }
+        break;
+    }
+
+    uint32_t out_idx = 0;
+    for (uint32_t col = 0; col < max_tracks && out_idx < TB_MPC_EXT_MAX_COLS; ++col) {
+        if (meta[col].skip) continue;
+        if (row_slots[col].present) next->row_clips++;
+
+        uint32_t nread = 0;
+        if (row_slots[col].present && row_slots[col].notes > 0) {
+            if (!read_clip_notes(c->fd, col, target_row, raw, TB_MPC_EXT_MAX_NOTES, &nread)) {
+                close_sock(c);
+                return 0;
+            }
+        }
+        TbMpcLane packed;
+        tb_mpc_ext_pack_clip(col, row_slots[col].present, row_slots[col].state,
+                             row_slots[col].len_ticks, raw, nread, &packed);
+        /* Pick the most helpful label: prefer Plugin name if track name is generic "Plugin ..." */
+        const char *label = meta[col].name;
+        if (meta[col].plugin[0] &&
+            (!label[0] || strncmp(label, "Plugin ", 7) == 0)) {
+            label = meta[col].plugin;
+        }
+        snprintf(packed.track_type, sizeof packed.track_type, "%s",
+                 meta[col].type[0] ? meta[col].type : "track");
+        if (label && label[0]) {
+            snprintf(packed.track_name, sizeof packed.track_name, "%s", label);
+        } else {
+            snprintf(packed.track_name, sizeof packed.track_name, "Track %u", col + 1u);
+        }
+        next->lane[out_idx++] = packed;
+    }
+    next->lane_count = out_idx;
+    next->connected = 1;
+
+    cache->valid = 1;
+    cache->epoch = epoch;
+    cache->rev = rev;
+    cache->row = target_row;
+    return 1;
+}
+
+static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op) {
+    if (!ensure_connected(c)) return 0;
+    if (op->kind == TB_MPC_OP_REPLACE_CLIP) {
+        char hdr[160], resp[256];
+        uint32_t cnt = op->batch_count <= TB_MPC_EXT_MAX_NOTES ? op->batch_count : TB_MPC_EXT_MAX_NOTES;
+        if (op->if_epoch)
+            snprintf(hdr, sizeof hdr, "REPLACE %u %u -1 %" PRId64 " %" PRId64 " %u if_epoch=%u\n",
+                     op->col, op->row, op->del_t0, op->del_t1, cnt, op->if_epoch);
+        else
+            snprintf(hdr, sizeof hdr, "REPLACE %u %u -1 %" PRId64 " %" PRId64 " %u\n",
+                     op->col, op->row, op->del_t0, op->del_t1, cnt);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            if (!ensure_connected(c)) return 0;
+            int ok = send_line(c->fd, hdr);
+            for (uint32_t i = 0; ok && i < cnt; ++i) {
+                const TbMpcRawNote *a = &op->batch[i];
+                char nl[96];
+                snprintf(nl, sizeof nl, "%u %" PRId64 " %u %" PRId64 " %u\n",
+                         (unsigned)a->note, a->tick,
+                         (unsigned)(a->vel ? a->vel : 1),
+                         a->length > 0 ? a->length : 240,
+                         (unsigned)(a->prob <= 100 ? a->prob : 100));
+                ok = send_line(c->fd, nl);
+            }
+            if (ok && recv_line(c->fd, resp, sizeof resp) >= 0) {
+                return strncmp(resp, "OK", 2) == 0;
+            }
+            close_sock(c);
+        }
+        return 0;
+    }
+    char cmd[512], resp[256];
+    if (op->kind == TB_MPC_OP_CLEAR) {
+        if (op->if_epoch)
+            snprintf(cmd, sizeof cmd, "CLEAR %u %u if_epoch=%u\n", op->col, op->row, op->if_epoch);
+        else
+            snprintf(cmd, sizeof cmd, "CLEAR %u %u\n", op->col, op->row);
+    } else if (op->kind == TB_MPC_OP_SET_LEN) {
+        if (op->if_epoch)
+            snprintf(cmd, sizeof cmd, "SET_LEN %u %u %" PRId64 " if_epoch=%u\n",
+                     op->col, op->row, op->len_ticks, op->if_epoch);
+        else
+            snprintf(cmd, sizeof cmd, "SET_LEN %u %u %" PRId64 "\n",
+                     op->col, op->row, op->len_ticks);
+    } else if (op->kind == TB_MPC_OP_REPLACE) {
+        unsigned cnt = op->add_count <= TB_MPC_EXT_MAX_VOICES ? op->add_count : TB_MPC_EXT_MAX_VOICES;
+        int n = 0;
+        if (op->if_epoch)
+            n = snprintf(cmd, sizeof cmd, "REPLACE %u %u %d %" PRId64 " %" PRId64 " %u if_epoch=%u\n",
+                         op->col, op->row, (int)op->del_note, op->del_t0, op->del_t1,
+                         cnt, op->if_epoch);
+        else
+            n = snprintf(cmd, sizeof cmd, "REPLACE %u %u %d %" PRId64 " %" PRId64 " %u\n",
+                         op->col, op->row, (int)op->del_note, op->del_t0, op->del_t1,
+                         cnt);
+        for (unsigned i = 0; i < cnt && n > 0 && (size_t)n < sizeof cmd; ++i) {
+            const TbMpcRawNote *a = &op->add[i];
+            int w = snprintf(cmd + n, sizeof cmd - (size_t)n, "%u %" PRId64 " %u %" PRId64 " %u\n",
+                             (unsigned)a->note, a->tick,
+                             (unsigned)(a->vel ? a->vel : 1),
+                             a->length > 0 ? a->length : 240,
+                             (unsigned)(a->prob <= 100 ? a->prob : 100));
+            if (w <= 0) break;
+            n += w;
+        }
+    } else {
+        return 1;
+    }
+
+    if (!send_line(c->fd, cmd) || recv_line(c->fd, resp, sizeof resp) < 0) {
+        close_sock(c);
+        if (!ensure_connected(c)) return 0;
+        if (!send_line(c->fd, cmd) || recv_line(c->fd, resp, sizeof resp) < 0) {
+            close_sock(c);
+            return 0;
+        }
+    }
+    return strncmp(resp, "OK", 2) == 0;
+}
+
+static int drain_write_queue(TbMpcExt *c) {
+    int executed = 0;
+    for (;;) {
+        TbMpcWriteOp op;
+        int have = 0;
+        pthread_mutex_lock(&c->q_lock);
+        if (c->q_count > 0) {
+            op = c->q[c->q_head];
+            c->q[c->q_head].batch = NULL;
+            c->q_head = (c->q_head + 1u) % TB_MPC_EXT_WRITE_Q;
+            c->q_count--;
+            have = 1;
+        }
+        pthread_mutex_unlock(&c->q_lock);
+        if (!have) break;
+        (void)exec_write_op(c, &op);
+        free(op.batch);
+        executed++;
+    }
+    return executed;
+}
+
+static void wait_next_tick(TbMpcExt *c, int ms, int check_row, unsigned polled_row) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec += 1;
+        ts.tv_nsec -= 1000000000L;
+    }
+
+    pthread_mutex_lock(&c->q_lock);
+    if (atomic_load_explicit(&c->running, memory_order_relaxed) && c->q_count == 0 &&
+        (!check_row || atomic_load_explicit(&c->target_row, memory_order_relaxed) == polled_row)) {
+        pthread_cond_timedwait(&c->wake_cond, &c->q_lock, &ts);
+    }
+    pthread_mutex_unlock(&c->q_lock);
+}
+
+static void *poll_thread(void *arg) {
+    TbMpcExt *c = arg;
+    TbMpcExtSnap next;
+    PollCache cache;
+    memset(&cache, 0, sizeof cache);
+
+    while (atomic_load_explicit(&c->running, memory_order_relaxed)) {
+        if (drain_write_queue(c) > 0) {
+            cache.valid = 0; /* force immediate readback after any queued edit */
+        }
+
+        int res = poll_once(c, &cache, &next);
+        if (res == 0) {
+            cache.valid = 0;
+            memset(&next, 0, sizeof next);
+            pthread_mutex_lock(&c->lock);
+            int changed = c->snap.connected != 0;
+            if (changed) c->snap = next;
+            pthread_mutex_unlock(&c->lock);
+            atomic_store_explicit(&c->active, 0, memory_order_release);
+            if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
+        } else if (res == 1) {
+            pthread_mutex_lock(&c->lock);
+            int changed = memcmp(&c->snap, &next, sizeof next) != 0;
+            if (changed) c->snap = next;
+            pthread_mutex_unlock(&c->lock);
+            atomic_store_explicit(&c->active, 1, memory_order_release);
+            if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
+        } else {
+            atomic_store_explicit(&c->active, 1, memory_order_release);
+        }
+
+        /* ~5 Hz (200 ms) when connected, 1 Hz (1000 ms) backoff when bridge absent;
+         * wakes immediately on queued edits, row switches, or shutdown. */
+        wait_next_tick(c, res > 0 ? 200 : 1000, res > 0, cache.valid ? cache.row : 0u);
+    }
+    close_sock(c);
+    return NULL;
+}
+
+void tb_mpc_ext_init(TbMpcExt *c) {
+    memset(c, 0, sizeof *c);
+    c->fd = -1;
+    pthread_mutex_init(&c->lock, NULL);
+    pthread_mutex_init(&c->q_lock, NULL);
+    pthread_cond_init(&c->wake_cond, NULL);
+    atomic_store_explicit(&c->target_row, 0u, memory_order_relaxed); /* Pattern 1 = Row 0 (Main) */
+    atomic_store_explicit(&c->active, 0, memory_order_relaxed);
+    atomic_store_explicit(&c->generation, 0u, memory_order_relaxed);
+
+    const char *path = TB_MPC_EXT_SOCK_DEFAULT;
+#ifdef TB_TEST
+    const char *env = getenv("TB_MPC_EXT_SOCK");
+    if (env && *env) path = env;
+#endif
+    snprintf(c->sock_path, sizeof c->sock_path, "%s", path);
+
+    atomic_store_explicit(&c->running, 1, memory_order_relaxed);
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) == 0) {
+        pthread_attr_setstacksize(&attr, 256u * 1024u);
+        if (pthread_create(&c->thread, &attr, poll_thread, c) == 0) c->threaded = 1;
+        pthread_attr_destroy(&attr);
+    } else if (pthread_create(&c->thread, NULL, poll_thread, c) == 0) {
+        c->threaded = 1;
+    }
+}
+
+void tb_mpc_ext_close(TbMpcExt *c) {
+    pthread_mutex_lock(&c->q_lock);
+    atomic_store_explicit(&c->running, 0, memory_order_relaxed);
+    pthread_cond_signal(&c->wake_cond);
+    pthread_mutex_unlock(&c->q_lock);
+    if (c->threaded) {
+        pthread_join(c->thread, NULL);
+        c->threaded = 0;
+    }
+    close_sock(c);
+    pthread_mutex_lock(&c->q_lock);
+    while (c->q_count > 0) {
+        free(c->q[c->q_head].batch);
+        c->q[c->q_head].batch = NULL;
+        c->q_head = (c->q_head + 1u) % TB_MPC_EXT_WRITE_Q;
+        c->q_count--;
+    }
+    pthread_mutex_unlock(&c->q_lock);
+    pthread_cond_destroy(&c->wake_cond);
+    pthread_mutex_destroy(&c->q_lock);
+    pthread_mutex_destroy(&c->lock);
+}
+
+void tb_mpc_ext_set_row(TbMpcExt *c, unsigned row) {
+    if (row > 7u) row = 7u;
+    unsigned prev = atomic_exchange_explicit(&c->target_row, row, memory_order_relaxed);
+    if (prev != row) {
+        pthread_mutex_lock(&c->q_lock);
+        pthread_cond_signal(&c->wake_cond);
+        pthread_mutex_unlock(&c->q_lock);
+    }
+}
+
+int tb_mpc_ext_queue_replace(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                             int32_t del_note, int64_t del_t0, int64_t del_t1,
+                             unsigned add_count, const TbMpcRawNote *adds) {
+    int ok = 0;
+    if (add_count > TB_MPC_EXT_MAX_VOICES) add_count = TB_MPC_EXT_MAX_VOICES;
+    pthread_mutex_lock(&c->q_lock);
+    if (c->q_count < TB_MPC_EXT_WRITE_Q) {
+        unsigned tail = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
+        TbMpcWriteOp *op = &c->q[tail];
+        memset(op, 0, sizeof *op);
+        op->kind = TB_MPC_OP_REPLACE;
+        op->col = col;
+        op->row = row;
+        op->if_epoch = if_epoch;
+        op->del_note = del_note;
+        op->del_t0 = del_t0;
+        op->del_t1 = del_t1;
+        op->add_count = (uint8_t)add_count;
+        if (add_count > 0 && adds) {
+            memcpy(op->add, adds, add_count * sizeof(TbMpcRawNote));
+        }
+        c->q_count++;
+        pthread_cond_signal(&c->wake_cond);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&c->q_lock);
+    return ok;
+}
+
+int tb_mpc_ext_queue_clear(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch) {
+    int ok = 0;
+    pthread_mutex_lock(&c->q_lock);
+    if (c->q_count < TB_MPC_EXT_WRITE_Q) {
+        unsigned tail = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
+        TbMpcWriteOp *op = &c->q[tail];
+        memset(op, 0, sizeof *op);
+        op->kind = TB_MPC_OP_CLEAR;
+        op->col = col;
+        op->row = row;
+        op->if_epoch = if_epoch;
+        c->q_count++;
+        pthread_cond_signal(&c->wake_cond);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&c->q_lock);
+    return ok;
+}
+
+int tb_mpc_ext_queue_set_len(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                             int64_t len_ticks) {
+    int ok = 0;
+    if (len_ticks < 120) len_ticks = 120;
+    pthread_mutex_lock(&c->q_lock);
+    if (c->q_count < TB_MPC_EXT_WRITE_Q) {
+        unsigned tail = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
+        TbMpcWriteOp *op = &c->q[tail];
+        memset(op, 0, sizeof *op);
+        op->kind = TB_MPC_OP_SET_LEN;
+        op->col = col;
+        op->row = row;
+        op->if_epoch = if_epoch;
+        op->len_ticks = len_ticks;
+        c->q_count++;
+        pthread_cond_signal(&c->wake_cond);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&c->q_lock);
+    return ok;
+}
+
+int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                                  int64_t del_t0, int64_t del_t1,
+                                  const TbMpcRawNote *notes, uint32_t note_count) {
+    if (note_count > TB_MPC_EXT_MAX_NOTES) note_count = TB_MPC_EXT_MAX_NOTES;
+    TbMpcRawNote *copy = NULL;
+    if (note_count > 0 && notes) {
+        copy = malloc((size_t)note_count * sizeof *copy);
+        if (!copy) return 0;
+        memcpy(copy, notes, (size_t)note_count * sizeof *copy);
+    } else {
+        note_count = 0;
+    }
+    int ok = 0;
+    pthread_mutex_lock(&c->q_lock);
+    /* Coalesce with any already-queued REPLACE_CLIP for the same (col, row) so
+     * rapid rule tweaks never back up the queue. */
+    for (unsigned i = 0; i < c->q_count; ++i) {
+        unsigned idx = (c->q_head + i) % TB_MPC_EXT_WRITE_Q;
+        TbMpcWriteOp *prev = &c->q[idx];
+        if (prev->kind == TB_MPC_OP_REPLACE_CLIP && prev->col == col && prev->row == row) {
+            free(prev->batch);
+            prev->if_epoch = if_epoch;
+            prev->del_t0 = del_t0;
+            prev->del_t1 = del_t1;
+            prev->batch = copy;
+            prev->batch_count = note_count;
+            pthread_cond_signal(&c->wake_cond);
+            pthread_mutex_unlock(&c->q_lock);
+            return 1;
+        }
+    }
+    if (c->q_count < TB_MPC_EXT_WRITE_Q) {
+        unsigned tail = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
+        TbMpcWriteOp *op = &c->q[tail];
+        memset(op, 0, sizeof *op);
+        op->kind = TB_MPC_OP_REPLACE_CLIP;
+        op->col = col;
+        op->row = row;
+        op->if_epoch = if_epoch;
+        op->del_note = -1;
+        op->del_t0 = del_t0;
+        op->del_t1 = del_t1;
+        op->batch = copy;
+        op->batch_count = note_count;
+        c->q_count++;
+        pthread_cond_signal(&c->wake_cond);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&c->q_lock);
+    if (!ok) free(copy);
+    return ok;
+}
+
+int tb_mpc_ext_active(const TbMpcExt *c) {
+    return atomic_load_explicit(&c->active, memory_order_acquire) != 0;
+}
+
+unsigned tb_mpc_ext_generation(const TbMpcExt *c) {
+    return atomic_load_explicit(&c->generation, memory_order_acquire);
+}
+
+int tb_mpc_ext_snapshot(TbMpcExt *c, TbMpcExtSnap *out) {
+    if (!tb_mpc_ext_active(c)) return 0;
+    if (pthread_mutex_trylock(&c->lock) != 0) return 0;
+    *out = c->snap;
+    pthread_mutex_unlock(&c->lock);
+    return out->connected != 0;
+}

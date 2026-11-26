@@ -1,0 +1,19 @@
+{
+  "name": "TrackBoy",
+  "vendor": "johnny",
+  "uid": "TBG2",
+  "version": 1905,
+  "so": "trackerboy-grid.so",
+  "params": "params.json",
+  "layout": "layout.conf",
+  "skin_post": "skin_post.py",
+  "defines": {"HAS_SONG_POS": 1, "PARAM_TEXT_MAX": 64},
+  "cc": false,
+  "nrpn": false,
+  "build": {
+    "root": "..",
+    "sources": ["src/tracker.c", "src/state.c", "src/relationship_rules.c", "src/relationship_runtime.c", "src/relationship_math.c", "src/midi_devices.c", "src/mpc_ext_client.c", "src/port_identity.c", "src/mpc_adapter.c"],
+    "cflags": ["-Isrc"],
+    "libs": ["-lm"]
+  }
+}

@@ -1,0 +1,169 @@
+[
+  {
+    "key": "reserved",
+    "name": "Reserved",
+    "min": 0,
+    "max": 1,
+    "default": 0
+  },
+  {
+    "key": "row_cursor",
+    "name": "Cursor Row",
+    "min": 0,
+    "max": 7,
+    "default": 0,
+    "display": "int",
+    "dynamic_display": true
+  },
+  {
+    "key": "note",
+    "name": "Test Q-Link",
+    "min": 0,
+    "max": 127,
+    "default": 60,
+    "display": "int"
+  },
+  {
+    "key": "position",
+    "name": "Selection",
+    "display": "string"
+  },
+  {
+    "key": "hold_a",
+    "name": "Touch A",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int"
+  },
+  {
+    "key": "hold_b",
+    "name": "Touch B",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int"
+  },
+  {
+    "key": "status_a",
+    "name": "Touch A Status",
+    "display": "string"
+  },
+  {
+    "key": "status_b",
+    "name": "Touch B Status",
+    "display": "string"
+  },
+  {
+    "key": "popup",
+    "name": "Popup",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
+  },
+  {
+    "key": "dismiss",
+    "name": "Close",
+    "momentary": true
+  },
+  {
+    "key": "reset",
+    "name": "Reset",
+    "momentary": true
+  },
+  {
+    "key": "cell_1",
+    "name": "Cell 1",
+    "display": "string"
+  },
+  {
+    "key": "cell_2",
+    "name": "Cell 2",
+    "display": "string"
+  },
+  {
+    "key": "cell_3",
+    "name": "Cell 3",
+    "display": "string"
+  },
+  {
+    "key": "cell_4",
+    "name": "Cell 4",
+    "display": "string"
+  },
+  {
+    "key": "cell_5",
+    "name": "Cell 5",
+    "display": "string"
+  },
+  {
+    "key": "cell_6",
+    "name": "Cell 6",
+    "display": "string"
+  },
+  {
+    "key": "cell_7",
+    "name": "Cell 7",
+    "display": "string"
+  },
+  {
+    "key": "cell_8",
+    "name": "Cell 8",
+    "display": "string"
+  },
+  {
+    "key": "cell_9",
+    "name": "Cell 9",
+    "display": "string"
+  },
+  {
+    "key": "cell_10",
+    "name": "Cell 10",
+    "display": "string"
+  },
+  {
+    "key": "cell_11",
+    "name": "Cell 11",
+    "display": "string"
+  },
+  {
+    "key": "cell_12",
+    "name": "Cell 12",
+    "display": "string"
+  },
+  {
+    "key": "cell_13",
+    "name": "Cell 13",
+    "display": "string"
+  },
+  {
+    "key": "cell_14",
+    "name": "Cell 14",
+    "display": "string"
+  },
+  {
+    "key": "cell_15",
+    "name": "Cell 15",
+    "display": "string"
+  },
+  {
+    "key": "cell_16",
+    "name": "Cell 16",
+    "display": "string"
+  },
+  {
+    "key": "hold_c",
+    "name": "Touch C",
+    "min": 0,
+    "max": 1,
+    "default": 0,
+    "display": "int"
+  },
+  {
+    "key": "status_c",
+    "name": "Touch C Status",
+    "display": "string"
+  }
+]

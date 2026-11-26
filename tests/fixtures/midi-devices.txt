@@ -1,0 +1,11 @@
+Client info
+Client  16 : "MPC One MIDI" [Kernel Legacy]
+  Port   2 : "MPC Studio Live MIDI Port" (RWeX) [In/Out]
+Client  20 : "UM-ONE" [Kernel Legacy]
+  Port   0 : "UM-ONE MIDI 1" (RWeX) [In/Out]
+Client  24 : "Elektron Digitone II" [Kernel Legacy]
+  Port   0 : "Elektron Digitone II MIDI 1" (RWeX) [In/Out]
+Client 129 : "MPC 3" [User Legacy]
+  Port  10 : "TrackerBoy Grid Track 1" (-we-) [Out]
+Client 130 : "TrackerBoy Grid" [User Legacy]
+  Port   0 : "Track 1" (R-e-) [In]
