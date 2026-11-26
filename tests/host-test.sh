@@ -15,10 +15,11 @@ else
 fi
 "${CC:-cc}" -std=gnu11 -O1 -g -DTB_TEST -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -I"$root/src" -I"$root/mpc/build" -I"$MPC_VST/wrapper" \
-  "$root/src/tracker.c" "$root/src/state.c" "$root/src/tb_ext_noop.c" "$root/src/midi_devices.c" "$root/src/mpc_ext_client.c" "$root/src/port_identity.c" "$root/src/mpc_adapter.c" "$root/build/vst2_wrap.c" "$root/tests/test_host.c" \
+  "$root/src/tracker.c" "$root/src/state.c" "$root/src/tb_ext_noop.c" "$root/src/midi_devices.c" "$root/src/mpc_ext_client.c" "$root/src/port_identity.c" "$root/src/view_state.c" "$root/src/mpc_adapter.c" "$root/build/vst2_wrap.c" "$root/tests/test_host.c" \
   -lm -lpthread -ldl -o "$root/build/test_host"
+rm -f "$root/build/test_view_state.conf"
 if [ "$(uname -s)" = Darwin ]; then
-  TB_MIDI_DEVICES_TEST="$root/tests/fixtures/midi-devices.txt" DYLD_LIBRARY_PATH="$root/build${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$root/build/test_host"
+  TB_VIEW_STATE_PATH="$root/build/test_view_state.conf" TB_MIDI_DEVICES_TEST="$root/tests/fixtures/midi-devices.txt" DYLD_LIBRARY_PATH="$root/build${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$root/build/test_host"
 else
-  TB_MIDI_DEVICES_TEST="$root/tests/fixtures/midi-devices.txt" LD_LIBRARY_PATH="$root/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$root/build/test_host"
+  TB_VIEW_STATE_PATH="$root/build/test_view_state.conf" TB_MIDI_DEVICES_TEST="$root/tests/fixtures/midi-devices.txt" LD_LIBRARY_PATH="$root/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$root/build/test_host"
 fi

@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -27,7 +28,7 @@ static void test_pack_chords_and_microtiming(void) {
     TbMpcLane lane;
     tb_mpc_ext_pack_clip(1, 1, 4, 7680, notes, 7, &lane); /* 32 steps */
     assert(lane.valid && lane.mpc_col == 1 && lane.length == 32 && lane.overflow == 1);
-    assert(lane.step[0].count == 4);
+    assert(lane.step[0].count == 4 && lane.step[0].overflow == 1);
     assert(lane.step[0].voice[0].note == 36 && lane.step[0].voice[0].velocity == 127);
     assert(lane.step[0].voice[1].note == 38 && lane.step[0].voice[1].prob == 90);
     assert(lane.step[0].voice[2].note == 42 && lane.step[0].voice[2].prob == 75);
@@ -84,6 +85,8 @@ static int read_cmd(int fd, atomic_int *stop, char *buf, size_t cap) {
 static void *mock_server_main(void *arg) {
     MockServer *ms = arg;
     while (!atomic_load(&ms->stop)) {
+        struct pollfd pfd = { .fd = ms->listen_fd, .events = POLLIN };
+        if (poll(&pfd, 1, 50) <= 0) continue;
         int cfd = accept(ms->listen_fd, NULL, NULL);
         if (cfd < 0) continue;
         struct timeval tv = { 0, 100000 };
@@ -280,6 +283,7 @@ static void test_v2_pinned_columns_chords_and_set_len(void) {
 
     /* 5. Disconnect -> falls back cleanly */
     atomic_store(&ms.stop, 1);
+    shutdown(ms.listen_fd, SHUT_RDWR);
     close(ms.listen_fd);
     unlink(ms.path);
     pthread_join(sth, NULL);
@@ -293,9 +297,189 @@ static void test_v2_pinned_columns_chords_and_set_len(void) {
     tb_mpc_ext_close(&client);
 }
 
+typedef struct {
+    int listen_fd;
+    atomic_int stop;
+    atomic_uint rev;
+    atomic_uint phase;
+    char path[96];
+} DynMockServer;
+
+static void *dyn_mock_server_main(void *arg) {
+    DynMockServer *ms = arg;
+    while (!atomic_load(&ms->stop)) {
+        struct pollfd pfd = { .fd = ms->listen_fd, .events = POLLIN };
+        if (poll(&pfd, 1, 50) <= 0) continue;
+        int cfd = accept(ms->listen_fd, NULL, NULL);
+        if (cfd < 0) continue;
+        struct timeval tv = { 0, 50000 };
+        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        char line[256];
+        while (!atomic_load(&ms->stop)) {
+            if (read_cmd(cfd, &ms->stop, line, sizeof line) < 0) break;
+            unsigned ph = atomic_load(&ms->phase);
+            if (!strcmp(line, "HELLO")) {
+                char resp[256];
+                snprintf(resp, sizeof resp,
+                    "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=3 rev=%u project=\"Live Set\" ready=1 cols=%u rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
+                    atomic_load(&ms->rev), ph == 2 ? 11u : (ph == 3 ? 2u : 4u));
+                send_str(cfd, resp);
+            } else if (!strcmp(line, "TRACKS")) {
+                if (ph == 0) {
+                    send_str(cfd,
+                        "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\n"
+                        "TRACK col=1 type=drum name=\"Drums\" plugin=\"\"\n"
+                        "TRACK col=2 type=keygroup name=\"Bass\" plugin=\"\"\n"
+                        "TRACK col=3 type=midi name=\"Digi\" plugin=\"\"\n"
+                        "END count=4\n");
+                } else if (ph == 1) {
+                    /* Rename col=2 Bass -> SubBass */
+                    send_str(cfd,
+                        "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\n"
+                        "TRACK col=1 type=drum name=\"Drums\" plugin=\"\"\n"
+                        "TRACK col=2 type=keygroup name=\"SubBass\" plugin=\"\"\n"
+                        "TRACK col=3 type=midi name=\"Digi\" plugin=\"\"\n"
+                        "END count=4\n");
+                } else if (ph == 2) {
+                    /* Expand to 10 real tracks (>8 columns -> 2 pages!) */
+                    send_str(cfd,
+                        "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\n"
+                        "TRACK col=1 type=drum name=\"Drums\" plugin=\"\"\n"
+                        "TRACK col=2 type=keygroup name=\"SubBass\" plugin=\"\"\n"
+                        "TRACK col=3 type=midi name=\"Digi\" plugin=\"\"\n"
+                        "TRACK col=4 type=plugin name=\"Plugin 002\" plugin=\"Jura\"\n"
+                        "TRACK col=5 type=drum name=\"Perc\" plugin=\"\"\n"
+                        "TRACK col=6 type=keygroup name=\"Keys\" plugin=\"\"\n"
+                        "TRACK col=7 type=midi name=\"Peak\" plugin=\"\"\n"
+                        "TRACK col=8 type=cv name=\"Modular\" plugin=\"\"\n"
+                        "TRACK col=9 type=plugin name=\"Plugin 003\" plugin=\"Hype\"\n"
+                        "TRACK col=10 type=drum name=\"Breaks\" plugin=\"\"\n"
+                        "END count=11\n");
+                } else {
+                    /* Remove down to 1 real track */
+                    send_str(cfd,
+                        "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\n"
+                        "TRACK col=1 type=drum name=\"Drums\" plugin=\"\"\n"
+                        "END count=2\n");
+                }
+            } else if (!strcmp(line, "LIST")) {
+                if (ph == 2) {
+                    send_str(cfd,
+                        "CLIP col=1 row=0 state=4 notes=5 len=3840 sel=1\n"
+                        "CLIP col=10 row=0 state=4 notes=1 len=3840 sel=0\n"
+                        "END count=2\n");
+                } else {
+                    send_str(cfd,
+                        "CLIP col=1 row=0 state=4 notes=5 len=3840 sel=1\n"
+                        "END count=1\n");
+                }
+            } else if (!strcmp(line, "READ 1 0")) {
+                /* 5 simultaneous notes at tick 0 -> 4 packed + 1 overflow! */
+                send_str(cfd,
+                    "NOTE tick=0 note=36 vel=120 len=240 prob=100\n"
+                    "NOTE tick=0 note=38 vel=110 len=240 prob=100\n"
+                    "NOTE tick=0 note=42 vel=100 len=240 prob=100\n"
+                    "NOTE tick=0 note=46 vel=95 len=240 prob=100\n"
+                    "NOTE tick=0 note=49 vel=90 len=240 prob=100\n"
+                    "END count=5\n");
+            } else if (!strcmp(line, "READ 10 0")) {
+                send_str(cfd,
+                    "NOTE tick=0 note=60 vel=100 len=240 prob=100\n"
+                    "END count=1\n");
+            } else {
+                send_str(cfd, "END count=0\n");
+            }
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static void test_dynamic_tracks_add_rename_remove_and_overflow(void) {
+    DynMockServer ms;
+    memset(&ms, 0, sizeof ms);
+    atomic_store(&ms.rev, 1u);
+    atomic_store(&ms.phase, 0u);
+    snprintf(ms.path, sizeof ms.path, "/tmp/tb-mpc-ext-dyn-%ld.sock", (long)getpid());
+    unlink(ms.path);
+    ms.listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(ms.listen_fd >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", ms.path);
+    assert(bind(ms.listen_fd, (struct sockaddr *)&addr, sizeof addr) == 0);
+    assert(listen(ms.listen_fd, 4) == 0);
+
+    pthread_t sth;
+    assert(pthread_create(&sth, NULL, dyn_mock_server_main, &ms) == 0);
+    setenv("TB_MPC_EXT_SOCK", ms.path, 1);
+
+    TbMpcExt client;
+    tb_mpc_ext_init(&client);
+
+    TbMpcExtSnap snap;
+    int ok = 0;
+    for (int i = 0; i < 40; ++i) {
+        if (tb_mpc_ext_snapshot(&client, &snap) && snap.lane_count == 3) { ok = 1; break; }
+        wait_ms(25);
+    }
+    assert(ok);
+    assert(strcmp(snap.project_name, "Live Set") == 0);
+    assert(strcmp(snap.lane[0].track_name, "Drums") == 0 && strcmp(snap.lane[0].track_type, "drum") == 0);
+    assert(strcmp(snap.lane[1].track_name, "Bass") == 0 && strcmp(snap.lane[1].track_type, "keygroup") == 0);
+    assert(strcmp(snap.lane[2].track_name, "Digi") == 0 && strcmp(snap.lane[2].track_type, "midi") == 0);
+    /* 5-note step overflow flagged without silent drop */
+    assert(snap.lane[0].step[0].count == 4 && snap.lane[0].step[0].overflow == 1);
+    assert(snap.lane[0].overflow == 1 && snap.total_overflow == 1);
+
+    /* Phase 1: Rename col=2 -> updates within one poll */
+    atomic_store(&ms.phase, 1u);
+    atomic_store(&ms.rev, 2u);
+    ok = 0;
+    for (int i = 0; i < 40; ++i) {
+        if (tb_mpc_ext_snapshot(&client, &snap) && snap.rev == 2u &&
+            strcmp(snap.lane[1].track_name, "SubBass") == 0) { ok = 1; break; }
+        wait_ms(25);
+    }
+    assert(ok);
+
+    /* Phase 2: Add tracks up to 10 dynamic columns (>8 -> second page) */
+    atomic_store(&ms.phase, 2u);
+    atomic_store(&ms.rev, 3u);
+    ok = 0;
+    for (int i = 0; i < 40; ++i) {
+        if (tb_mpc_ext_snapshot(&client, &snap) && snap.rev == 3u && snap.lane_count == 10) { ok = 1; break; }
+        wait_ms(25);
+    }
+    assert(ok);
+    assert(strcmp(snap.lane[7].track_name, "Modular") == 0 && strcmp(snap.lane[7].track_type, "cv") == 0);
+    assert(strcmp(snap.lane[9].track_name, "Breaks") == 0 && snap.lane[9].mpc_col == 10);
+    assert(snap.lane[9].step[0].count == 1 && snap.lane[9].step[0].voice[0].note == 60);
+
+    /* Phase 3: Remove tracks back down to 1 */
+    atomic_store(&ms.phase, 3u);
+    atomic_store(&ms.rev, 4u);
+    ok = 0;
+    for (int i = 0; i < 40; ++i) {
+        if (tb_mpc_ext_snapshot(&client, &snap) && snap.rev == 4u && snap.lane_count == 1) { ok = 1; break; }
+        wait_ms(25);
+    }
+    assert(ok);
+    assert(strcmp(snap.lane[0].track_name, "Drums") == 0 && !snap.lane[1].valid);
+
+    tb_mpc_ext_close(&client);
+    atomic_store(&ms.stop, 1);
+    shutdown(ms.listen_fd, SHUT_RDWR);
+    close(ms.listen_fd);
+    unlink(ms.path);
+    pthread_join(sth, NULL);
+}
+
 int main(void) {
     test_pack_chords_and_microtiming();
     test_v2_pinned_columns_chords_and_set_len();
+    test_dynamic_tracks_add_rename_remove_and_overflow();
     puts("MPC ext client mirror tests passed");
     return 0;
 }

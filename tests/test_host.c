@@ -124,10 +124,20 @@ static void wheel(AEffect *fx, int direction, int shift) {
 
 typedef struct { int64_t tick, len; int note, vel, prob; } MockMpcNote;
 typedef struct {
+    unsigned col;
+    char type[16];
+    char name[32];
+    char plugin[32];
+} MockMpcTrack;
+typedef struct {
     int lfd;
     atomic_int stop;
     pthread_mutex_t mu;
+    uint32_t epoch;
     uint32_t rev;
+    char project_name[48];
+    MockMpcTrack tracks[16];
+    int track_count;
     int64_t len_ticks;
     MockMpcNote notes[64];
     int count;
@@ -172,15 +182,48 @@ static void *native_mock_main(void *arg) {
             if (nm_read_ln(cfd, &m->stop, line, sizeof line) < 0) break;
             pthread_mutex_lock(&m->mu);
             if (!strcmp(line, "HELLO")) {
-                char r[256];
-                snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=1 rev=%u ready=1 cols=2 rows=9 sel_col=1 sel_row=0 seq_mode=1\n", m->rev);
+                char r[320];
+                uint32_t ep = m->epoch ? m->epoch : 1u;
+                int cols = m->track_count > 0 ? m->track_count : 2;
+                if (m->project_name[0]) {
+                    snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=%u rev=%u project=\"%s\" ready=1 cols=%d rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
+                             ep, m->rev, m->project_name, cols);
+                } else {
+                    snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=%u rev=%u ready=1 cols=%d rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
+                             ep, m->rev, cols);
+                }
                 nm_send_all(cfd, r);
             } else if (!strcmp(line, "TRACKS")) {
-                nm_send_all(cfd, "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\nTRACK col=1 type=drum name=\"Drums\" plugin=\"\"\nEND count=2\n");
+                if (m->track_count > 0) {
+                    for (int i = 0; i < m->track_count; ++i) {
+                        char r[192];
+                        snprintf(r, sizeof r, "TRACK col=%u type=%s name=\"%s\" plugin=\"%s\"\n",
+                                 m->tracks[i].col, m->tracks[i].type, m->tracks[i].name, m->tracks[i].plugin);
+                        nm_send_all(cfd, r);
+                    }
+                    char ebuf[64];
+                    snprintf(ebuf, sizeof ebuf, "END count=%d\n", m->track_count);
+                    nm_send_all(cfd, ebuf);
+                } else {
+                    nm_send_all(cfd, "TRACK col=0 type=plugin name=\"Plugin 001\" plugin=\"TrackBoy\"\nTRACK col=1 type=drum name=\"Drums\" plugin=\"\"\nEND count=2\n");
+                }
             } else if (!strcmp(line, "LIST")) {
-                char r[256];
-                snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", m->count, (long long)m->len_ticks);
-                nm_send_all(cfd, r);
+                if (m->track_count > 0) {
+                    for (int i = 0; i < m->track_count; ++i) {
+                        char r[128];
+                        int nc = (m->tracks[i].col == 1) ? m->count : 0;
+                        snprintf(r, sizeof r, "CLIP col=%u row=0 state=4 notes=%d len=%lld sel=%d\n",
+                                 m->tracks[i].col, nc, (long long)m->len_ticks, m->tracks[i].col == 1 ? 1 : 0);
+                        nm_send_all(cfd, r);
+                    }
+                    char ebuf[64];
+                    snprintf(ebuf, sizeof ebuf, "END count=%d\n", m->track_count);
+                    nm_send_all(cfd, ebuf);
+                } else {
+                    char r[256];
+                    snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", m->count, (long long)m->len_ticks);
+                    nm_send_all(cfd, r);
+                }
             } else if (!strcmp(line, "READ 1 0")) {
                 for (int i = 0; i < m->count; ++i) {
                     char r[128];
@@ -188,6 +231,8 @@ static void *native_mock_main(void *arg) {
                     nm_send_all(cfd, r);
                 }
                 char ebuf[64]; snprintf(ebuf, sizeof ebuf, "END count=%d\n", m->count); nm_send_all(cfd, ebuf);
+            } else if (!strncmp(line, "READ ", 5)) {
+                nm_send_all(cfd, "END count=0\n");
             } else if (!strncmp(line, "SET_LEN 1 0 ", 12)) {
                 long long lt = 3840; sscanf(line + 12, "%lld", &lt);
                 m->len_ticks = lt; m->rev++;
@@ -276,6 +321,11 @@ int main(void) {
     CHECK(fx && fx->magic == 0x56737450 && fx->numParams == NPARAMS);
     CHECK(ports() == 1 && !strcmp(port_name(0), "Output") && !strncmp(client_name(), "TrackerBoy ", 11));
     for (int i = 0; i < 4; ++i) process(fx);
+    {
+        char st[64];
+        display(fx, "port_status", st);
+        CHECK(!strcmp(st, "bridge not found - MIDI mode"));
+    }
     CHECK(requested_flags & (1 << 12)); /* wrapper requests the host loop bounds */
     CHECK((requested_flags & (1 << 11)) && (requested_flags & (1 << 13))); /* bars and meter */
     fx->setParameter(fx, param("cell_2"), 1.0f);
@@ -1094,7 +1144,10 @@ int main(void) {
         setenv("TB_MPC_EXT_SOCK", nm.path, 1);
 
         fx = VSTPluginMain(master); CHECK(fx);
-        wait_display(fx, "port_status", "MPC T2: Drums [P1]");
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        display(fx, "head_1", text); CHECK(!strcmp(text, "Drums DRM"));
+        display(fx, "head_2", text); CHECK(text[0] == '\0');
+        display(fx, "cell_2", text); CHECK(text[0] == '\0');
         display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
         display(fx, "cell_33", text); CHECK(strstr(text, "D1") != NULL);
 
@@ -1140,6 +1193,99 @@ int main(void) {
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
         CHECK(nm_wait_note(&nm, 0, 67, 1));
         display(fx, "cell_1", text); CHECK(strstr(text, "G3") != NULL);
+
+        /* Dynamic columns: add tracks (keygroup, plugin, MIDI), select Jura at row 5,
+         * then rename, add >8 tracks (page 2), and remove without losing cursor! */
+        pthread_mutex_lock(&nm.mu);
+        nm.epoch = 10;
+        snprintf(nm.project_name, sizeof nm.project_name, "LiveSet");
+        nm.track_count = 4;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
+        nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "Bass", "" };
+        nm.tracks[3] = (MockMpcTrack){ 3, "plugin", "Plugin 002", "Jura" };
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_3", "Jura PLG");
+        display(fx, "head_1", text); CHECK(!strcmp(text, "Drums DRM"));
+        display(fx, "head_2", text); CHECK(!strcmp(text, "Bass KEY"));
+        display(fx, "head_4", text); CHECK(text[0] == '\0');
+
+        /* Select Jura (col 3) at row 5 (cell_35 = row 4 * 8 + col 2 + 1) */
+        fx->setParameter(fx, param("cell_35"), 1.0f);
+        display(fx, "selected", text); CHECK(!strcmp(text, "Jura  ROW 05"));
+
+        /* Rename Jura -> Lead while open: updates within 1 poll, keeps cursor on Lead row 5 */
+        pthread_mutex_lock(&nm.mu);
+        snprintf(nm.tracks[3].plugin, sizeof nm.tracks[3].plugin, "Lead");
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_3", "Lead PLG");
+        display(fx, "selected", text); CHECK(!strcmp(text, "Lead  ROW 05"));
+
+        /* Expand project to 10 real tracks (11 with TrackBoy) -> cursor stays on Lead row 5,
+         * and nav_right cleanly pages to second page (tracks 9-10 of 10). */
+        pthread_mutex_lock(&nm.mu);
+        nm.track_count = 11;
+        nm.tracks[4] = (MockMpcTrack){ 4, "midi", "Digi", "" };
+        nm.tracks[5] = (MockMpcTrack){ 5, "drum", "Perc", "" };
+        nm.tracks[6] = (MockMpcTrack){ 6, "keygroup", "Keys", "" };
+        nm.tracks[7] = (MockMpcTrack){ 7, "midi", "Peak", "" };
+        nm.tracks[8] = (MockMpcTrack){ 8, "cv", "Modular", "" };
+        nm.tracks[9] = (MockMpcTrack){ 9, "plugin", "Plugin 003", "Hype" };
+        nm.tracks[10] = (MockMpcTrack){ 10, "drum", "Breaks", "" };
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_8", "Modular CV");
+        display(fx, "selected", text); CHECK(!strcmp(text, "Lead  ROW 05"));
+        display(fx, "port_status", text); CHECK(strstr(text, "1-8/10") != NULL);
+
+        /* Navigate onto page 2 (tracks 9-10: Hype PLG, Breaks DRM) */
+        fx->setParameter(fx, param("group"), 1.0f);
+        display(fx, "head_1", text); CHECK(!strcmp(text, "Hype PLG"));
+        display(fx, "head_2", text); CHECK(!strcmp(text, "Breaks DRM"));
+        display(fx, "head_3", text); CHECK(text[0] == '\0');
+        display(fx, "port_status", text); CHECK(strstr(text, "9-10/10") != NULL);
+
+        /* Persist per-project view state: destroy & recreate on same project restores page 2! */
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "head_1", "Hype PLG");
+        display(fx, "port_status", text); CHECK(strstr(text, "9-10/10") != NULL);
+
+        /* Switch to an unknown project (new epoch/name) -> sensible defaults (page 1, col 0) */
+        pthread_mutex_lock(&nm.mu);
+        nm.epoch = 11;
+        snprintf(nm.project_name, sizeof nm.project_name, "FreshSet");
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_1", "Drums DRM");
+        display(fx, "port_status", text); CHECK(strstr(text, "1-8/10") != NULL);
+
+        /* Remove selected track (select Lead at col 3 row 5, then delete col 3) -> clamps cleanly, keeps row 5 */
+        fx->setParameter(fx, param("cell_35"), 1.0f);
+        display(fx, "selected", text); CHECK(!strcmp(text, "Lead  ROW 05"));
+        pthread_mutex_lock(&nm.mu);
+        nm.track_count = 3; /* keep TrackBoy(0), Drums(1), Bass(2) -> removes Lead(3) and beyond */
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_3", "");
+        display(fx, "selected", text); CHECK(!strcmp(text, "Bass  ROW 05"));
+
+        /* Polyphonic 4-voice packing + overflow UI flag: 5 simultaneous notes on step 0 of Drums */
+        pthread_mutex_lock(&nm.mu);
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 120, 100 };
+        nm.notes[1] = (MockMpcNote){ 0, 240, 38, 115, 100 };
+        nm.notes[2] = (MockMpcNote){ 0, 240, 42, 110, 100 };
+        nm.notes[3] = (MockMpcNote){ 0, 240, 46, 105, 100 };
+        nm.notes[4] = (MockMpcNote){ 0, 240, 49, 100, 100 };
+        nm.count = 5;
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_1", "Drums DRM !");
+        display(fx, "cell_1", text); CHECK(strstr(text, "+1!") != NULL);
+        fx->setParameter(fx, param("head_1"), 1.0f);
+        display(fx, "port_status", text); CHECK(strstr(text, "OVF +1!") != NULL);
 
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         unsetenv("TB_MPC_EXT_SOCK");

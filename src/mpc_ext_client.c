@@ -74,6 +74,7 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
 
         TbMpcCell *cell = &out_lane->step[s];
         if (cell->count >= TB_MPC_EXT_MAX_VOICES) {
+            if (cell->overflow < 255) cell->overflow++;
             overflow++;
             continue;
         }
@@ -312,6 +313,7 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     uint32_t proto = 1, epoch = 0, rev = 0, ready = 0, mpc_cols = 0, mpc_rows = 0;
     int32_t sel_col = -1, sel_row = -1;
     char fw[24] = "";
+    char project_name[48] = "";
     (void)parse_u32_kv(line, "proto=", &proto);
     (void)parse_u32_kv(line, "epoch=", &epoch);
     (void)parse_u32_kv(line, "rev=", &rev);
@@ -321,6 +323,8 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     (void)parse_i32_kv(line, "sel_col=", &sel_col);
     (void)parse_i32_kv(line, "sel_row=", &sel_row);
     parse_str_kv(line, "fw=", fw, sizeof fw);
+    parse_quoted_kv(line, "project=", project_name, sizeof project_name);
+    if (!project_name[0]) parse_str_kv(line, "project=", project_name, sizeof project_name);
     if (!ready) return 0;
 
     unsigned target_row = atomic_load_explicit(&c->target_row, memory_order_relaxed);
@@ -342,10 +346,12 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     next->sel_row = sel_row;
     next->row = target_row;
     snprintf(next->fw, sizeof next->fw, "%s", fw);
+    snprintf(next->project_name, sizeof next->project_name, "%s", project_name);
     for (int i = 0; i < TB_MPC_EXT_MAX_COLS; ++i) lane_clear(&next->lane[i]);
 
     TrackMeta meta[TB_MPC_EXT_MAX_TRACKS];
     memset(meta, 0, sizeof meta);
+    uint32_t tracks_seen = 0;
 
     if (proto >= 2u) {
         if (!send_line(c->fd, "TRACKS\n")) { close_sock(c); return 0; }
@@ -357,6 +363,7 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
                 uint32_t col = 0;
                 if (!parse_u32_kv(line, "col=", &col) || col >= TB_MPC_EXT_MAX_TRACKS) continue;
                 meta[col].present = 1;
+                if (col + 1u > tracks_seen) tracks_seen = col + 1u;
                 parse_str_kv(line, "type=", meta[col].type, sizeof meta[col].type);
                 parse_quoted_kv(line, "name=", meta[col].name, sizeof meta[col].name);
                 parse_quoted_kv(line, "plugin=", meta[col].plugin, sizeof meta[col].plugin);
@@ -410,7 +417,8 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     }
 
     TbMpcRawNote raw[TB_MPC_EXT_MAX_NOTES];
-    uint32_t max_tracks = mpc_cols < TB_MPC_EXT_MAX_TRACKS ? mpc_cols : TB_MPC_EXT_MAX_TRACKS;
+    uint32_t max_tracks = tracks_seen > mpc_cols ? tracks_seen : mpc_cols;
+    if (max_tracks > TB_MPC_EXT_MAX_TRACKS) max_tracks = TB_MPC_EXT_MAX_TRACKS;
 
     /* Cache any stray notes recorded on TrackBoy's own host track (row 0) so playback
      * of the host track never gets self-recorded into another track. Zero RPCs when empty. */
@@ -435,6 +443,7 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
 
     uint32_t out_idx = 0;
     for (uint32_t col = 0; col < max_tracks && out_idx < TB_MPC_EXT_MAX_COLS; ++col) {
+        if (tracks_seen > 0 && !meta[col].present) continue;
         if (meta[col].skip) continue;
         if (row_slots[col].present) next->row_clips++;
 
@@ -461,6 +470,7 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
         } else {
             snprintf(packed.track_name, sizeof packed.track_name, "Track %u", col + 1u);
         }
+        next->total_overflow += packed.overflow;
         next->lane[out_idx++] = packed;
     }
     next->lane_count = out_idx;

@@ -6,9 +6,9 @@
 #include <stdint.h>
 
 #define TB_MPC_EXT_SOCK_DEFAULT "/run/mpc-ext.sock"
-#define TB_MPC_EXT_MAX_COLS     8   /* matches TB_TRACKS visible columns */
+#define TB_MPC_EXT_MAX_COLS     32  /* dynamic project track columns (scrolled in 8-col window) */
 #define TB_MPC_EXT_MAX_TRACKS   32  /* MPC tracks inspected per poll */
-#define TB_MPC_EXT_MAX_VOICES   4   /* stacked chord voices per step inside 1 column */
+#define TB_MPC_EXT_MAX_VOICES   4   /* 4-voice polyphonic packing per step inside 1 column */
 #define TB_MPC_EXT_MAX_STEPS    64  /* matches TB_STEPS */
 #define TB_MPC_EXT_MAX_NOTES    512 /* per clip read buffer */
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
@@ -55,7 +55,8 @@ typedef struct TbMpcVoice {
 } TbMpcVoice;
 
 typedef struct TbMpcCell {
-    uint8_t    count; /* 0..TB_MPC_EXT_MAX_VOICES */
+    uint8_t    count;    /* 0..TB_MPC_EXT_MAX_VOICES (4) */
+    uint8_t    overflow; /* simultaneous notes on this step beyond 4-voice cap */
     TbMpcVoice voice[TB_MPC_EXT_MAX_VOICES];
 } TbMpcCell;
 
@@ -87,10 +88,12 @@ typedef struct TbMpcExtSnap {
     uint32_t mpc_rows;      /* total rows reported by MPC */
     int32_t  sel_col;       /* currently selected MPC column (-1 if none) */
     int32_t  sel_row;       /* currently selected MPC row */
-    uint32_t row;           /* mirrored row: 0 = Main/Seq (Pattern 1), 1..7 = Clip Matrix (P2..P8) */
+    uint32_t row;           /* mirrored row: 0 = Main/Seq (live row), 1..7 = Clip Matrix */
     uint32_t row_clips;     /* count of existing clips on this row (excluding skipped tracks) */
-    uint32_t lane_count;    /* number of populated entries in lane[] (0..8) */
+    uint32_t lane_count;    /* number of populated entries in lane[] (0..TB_MPC_EXT_MAX_COLS) */
+    uint32_t total_overflow;/* sum of overflow notes (>4 voices/step) across all tracks */
     char     fw[24];        /* firmware string e.g. "3.10.1.12" */
+    char     project_name[48]; /* optional project name from HELLO (empty if absent) */
     int64_t  self_len_ticks;/* host TrackBoy track length in ticks (for ghost-note filter) */
     uint32_t self_note_count;
     TbMpcSelfNote self_note[TB_MPC_EXT_MAX_SELF];

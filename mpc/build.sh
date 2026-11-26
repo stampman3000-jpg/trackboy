@@ -22,7 +22,7 @@ patch --batch --forward -F 0 "$here/build/vst2_wrap.c" < "$here/vst2-loop.patch"
 docker run --rm --platform linux/arm/v7 -u "$(id -u):$(id -g)" \
   -v "$root:/work" -v "$MPC_VST:/mv:ro" -w /work arm32v7/gcc:11-bullseye bash -euc '
   gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -fPIC -shared -fvisibility=hidden \
-    -Isrc -Impc/build -I/mv/wrapper src/tracker.c src/state.c src/tb_ext_noop.c src/midi_devices.c src/mpc_ext_client.c src/port_identity.c src/mpc_adapter.c mpc/build/vst2_wrap.c \
+    -Isrc -Impc/build -I/mv/wrapper src/tracker.c src/state.c src/tb_ext_noop.c src/midi_devices.c src/mpc_ext_client.c src/port_identity.c src/view_state.c src/mpc_adapter.c mpc/build/vst2_wrap.c \
     -lpthread -ldl -lm -Wl,--no-undefined -o mpc/build/trackerboy-grid.so
   strip mpc/build/trackerboy-grid.so
   readelf -h mpc/build/trackerboy-grid.so | grep -E "Class:|Machine:"

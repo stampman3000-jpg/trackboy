@@ -12,7 +12,7 @@
   "nrpn": false,
   "build": {
     "root": "..",
-    "sources": ["src/tracker.c", "src/state.c", "src/tb_ext_noop.c", "src/midi_devices.c", "src/mpc_ext_client.c", "src/port_identity.c", "src/mpc_adapter.c"],
+    "sources": ["src/tracker.c", "src/state.c", "src/tb_ext_noop.c", "src/midi_devices.c", "src/mpc_ext_client.c", "src/port_identity.c", "src/view_state.c", "src/mpc_adapter.c"],
     "cflags": ["-Isrc"],
     "libs": ["-lm"]
   }

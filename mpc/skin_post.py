@@ -265,7 +265,7 @@ def _render_grid_faceplate(widgets):
     draw.line((4, 600 * SS, 1280 * SS - 5, 600 * SS), fill='#292c36', width=2)
     _draw_bolt(draw, 16 * SS, 613 * SS, r=6 * SS)
     _draw_bolt(draw, 1264 * SS, 613 * SS, r=6 * SS)
-    draw.text((640 * SS, 613 * SS), 'TB-16  STANDALONE MPC TRACKER ENGINE  ·  D-TAP STEP / TRACK INSPECT',
+    draw.text((640 * SS, 613 * SS), 'TRACKBOY',
               fill='#6b707e', font=font(10 * SS, bold=True), anchor='mm')
 
     # Paint all GRID wells + field captions cleanly at 2x (skip row_*, selected, top bar text)
