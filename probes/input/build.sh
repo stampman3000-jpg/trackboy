@@ -15,5 +15,5 @@ docker run --rm --platform linux/arm/v7 -u "$(id -u):$(id -g)" \
   gcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function \
   -fPIC -shared -fvisibility=hidden -Ibuild -I/mv/wrapper probe.c trace.c /mv/wrapper/vst2_wrap.c \
   -lpthread -ldl -lm -Wl,--no-undefined -o build/trackerboy-input-probe.so
-python3 "$MPC_VST/tools/skin_check.py" "$here/build/skin/johnny - VST - TrackerBoy Input Probe"
+python3 "$MPC_VST/tools/skin_check.py" "$here/build/skin/Stampman3000 - VST - TrackerBoy Input Probe"
 python3 "$here/stage.py"

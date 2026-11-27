@@ -46,7 +46,7 @@ static void resolve_default_path(char *out, size_t cap) {
         snprintf(out, cap, "%s", env);
         return;
     }
-    const char *mpc_dir = "/media/EOS_DIGITAL/VST2 Plugins/johnny - VST - TrackBoy";
+    const char *mpc_dir = "/media/EOS_DIGITAL/VST2 Plugins/Stampman3000 - VST - TrackBoy";
     if (access(mpc_dir, W_OK) == 0) {
         snprintf(out, cap, "%s/view_state.conf", mpc_dir);
         return;

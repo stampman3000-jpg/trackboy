@@ -1,6 +1,6 @@
 {
   "name": "TrackerBoy Input Probe",
-  "vendor": "johnny",
+  "vendor": "Stampman3000",
   "uid": "TBIQ",
   "version": 400,
   "so": "trackerboy-input-probe.so",

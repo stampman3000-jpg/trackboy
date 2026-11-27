@@ -29,5 +29,5 @@ docker run --rm --platform linux/arm/v7 -u "$(id -u):$(id -g)" \
   echo "highest glibc: $(readelf -V mpc/build/trackerboy-grid.so | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1)"
   echo "exports: $(readelf --dyn-syms -W mpc/build/trackerboy-grid.so | grep -E " GLOBAL .* [0-9]+ [A-Za-z]" | grep -v UND | awk "{print \$8}" | tr "\n" " ")"
 '
-python3 "$MPC_VST/tools/skin_check.py" "$here/build/skin/johnny - VST - TrackBoy"
+python3 "$MPC_VST/tools/skin_check.py" "$here/build/skin/Stampman3000 - VST - TrackBoy"
 echo "Built: $here/build/trackerboy-grid.so"

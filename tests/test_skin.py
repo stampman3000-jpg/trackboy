@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1] / 'mpc'
-skin = root / 'build' / 'skin' / 'johnny - VST - TrackBoy' / 'Plugin Skins'
+skin = root / 'build' / 'skin' / 'Stampman3000 - VST - TrackBoy' / 'Plugin Skins'
 params = {p['key']: i for i, p in enumerate(json.loads((root / 'params.json').read_text()))}
 tui = json.loads((skin / 'TUI.json').read_text())
 defs = {x['key']: x['value'] for x in tui['pageData']['componentDefinitions']['localComponentDefinitions']}

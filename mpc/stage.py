@@ -15,7 +15,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BUILD = HERE / "build"
-FOLDER = "johnny - VST - TrackBoy"
+FOLDER = "Stampman3000 - VST - TrackBoy"
 
 INSTALL_BRIDGE_SH = """#!/bin/sh
 # Auto-detect MPC CPU architecture and install the matching mpc-clip-bridge build.
@@ -63,7 +63,7 @@ not affiliated with Akai Professional / inMusic.
 Step 1 — Install the TrackBoy VST2 plugin
 -----------------------------------------
 Copy the folder:
-  VST2 Plugins/johnny - VST - TrackBoy/
+  VST2 Plugins/Stampman3000 - VST - TrackBoy/
 onto your MPC SD card / SSD inside:
   VST2 Plugins/
 

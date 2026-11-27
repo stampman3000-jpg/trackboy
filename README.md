@@ -34,7 +34,7 @@ The release archive is `TrackBoy-grid-mpc3.10.1.zip` (built with `./mpc/package_
 
 ### 1. Install the plugin
 
-Copy the folder `VST2 Plugins/johnny - VST - TrackBoy/` onto your MPC SD card or SSD, inside `VST2 Plugins/`.
+Copy the folder `VST2 Plugins/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD, inside `VST2 Plugins/`.
 
 ### 2. Optionally install mpc-clip-bridge
 

@@ -40,7 +40,7 @@ MPC_VST=/tmp/open-mpc-vst-plugins MPC_CLIP_BRIDGE=~/projects/mpc-clip-bridge ./m
   - Any new Grid bottom-bar button MUST be added to the `acceptsHWFocus = 'No'` allowlist (`COPY`, `PASTE`, `UNDO`, `REDO`, `CLR STEP`, `CLEAR TRACK`) or it will steal data-wheel focus and fail `tests/test_skin.py`.
   - `button_labels` uses `(key, label)` tuples (not a `key`-only dict) so two buttons sharing a key (e.g. `clear` on Step Popup `"REST"` and Grid `"CLR STEP"`) both receive 2x-supersampled artwork.
 - **MPC deployment (`<mpc-ip>`):**
-  - Plugin folder: `/media/EOS_DIGITAL/VST2 Plugins/johnny - VST - TrackBoy/` (SD card is FAT/exFAT: use `tar --no-same-owner --no-same-permissions`).
+  - Plugin folder: `/media/EOS_DIGITAL/VST2 Plugins/Stampman3000 - VST - TrackBoy/` (SD card is FAT/exFAT: use `tar --no-same-owner --no-same-permissions`).
   - Back up the installed plugin before overwriting `.so` or `Plugin Skins/`.
   - `sync && systemctl restart acvs` after deploying.
 

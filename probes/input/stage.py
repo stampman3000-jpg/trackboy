@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 here = Path(__file__).resolve().parent
 build = here / 'build'
-folder = 'johnny - VST - TrackerBoy Input Probe'
+folder = 'Stampman3000 - VST - TrackerBoy Input Probe'
 source = build / 'skin' / folder
 binary = build / 'trackerboy-input-probe.so'
 entry = ET.fromstring((build / 'pluginlist-entry.xml').read_text())
