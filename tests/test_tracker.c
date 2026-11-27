@@ -1224,7 +1224,7 @@ static void velocity_all_pattern_slots(void) {
 }
 
 static void shared_channel_orders_note_off_before_fresh_note_on(void) {
-    /* Two tracks sharing a MIDI channel with no relationship rules active:
+    /* Two tracks sharing a MIDI channel:
      * a note-off on a later track index must be emitted before a fresh
      * same-pitch note-on on an earlier track index, both on the exact same
      * beat and when earlier inside the same audio block. */

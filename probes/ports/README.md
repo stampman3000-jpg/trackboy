@@ -3,7 +3,7 @@
 `duplicate_names.c` opens two ALSA sequencer clients with the same client and
 port name for 12 seconds. It emits no MIDI events and closes both clients.
 
-On Johnny's MPC One (3.10.1), both clients appeared separately in ALSA, but
+On an MPC One (Gen1) running MPC OS 3.10.1, both clients appeared separately in ALSA, but
 MPC 3 created two input ports with the identical visible name `TB Route Probe
 Output`. Both disappeared shortly after the probe closed. This confirms that
 one port per plugin instance is possible, but matching names alone are not
@@ -22,5 +22,4 @@ that their identities differ, saves their chunks, then recreates and restores
 the instances in reverse order. On the One, both saved names returned and both
 temporary clients disappeared on close. A real MPC project save/reopen with
 multiple instances is still needed to verify that track routing follows those
-restored identities. Grid 1.5.0 was installed on 13 November 2026 after this
-test; Grid 1.4.0 is backed up on the SD card.
+restored identities.
