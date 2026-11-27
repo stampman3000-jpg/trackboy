@@ -579,7 +579,7 @@ void tb_core_hit(TbEngine *e, int t, double at, int frame) {
         velocity = (int)lround(g->velocity + (g->end_velocity - g->velocity) * (double)index / (g->count - 1));
     if (emit(e, t, 0x90 | v->channel, g->note, clamp(velocity, 1, 127), frame)) {
         v->note = g->note;
-        v->end = at + g->spacing * g->gate / 100.0;
+        v->end = at + g->spacing * tb_gate_code_to_pct(g->gate) / 100.0;
     } else (void)tb_core_release(e, t, frame);
 }
 

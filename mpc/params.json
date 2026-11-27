@@ -28,7 +28,7 @@
     "key": "gate",
     "name": "Gate",
     "min": 1,
-    "max": 200,
+    "max": 162,
     "default": 80,
     "display": "int",
     "dynamic_display": true
@@ -870,9 +870,10 @@
     "key": "default_gate",
     "name": "Default Gate",
     "min": 1,
-    "max": 200,
+    "max": 162,
     "default": 80,
-    "display": "int"
+    "display": "int",
+    "dynamic_display": true
   },
   {
     "key": "bend_range",

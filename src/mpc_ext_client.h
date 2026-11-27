@@ -45,13 +45,13 @@ typedef struct TbMpcWriteOp {
 } TbMpcWriteOp;
 
 typedef struct TbMpcVoice {
-    int16_t note;       /* 0..127 or -1 (rest) */
-    uint8_t velocity;   /* 1..127 (0 if rest) */
-    uint8_t gate;       /* 1..200 percent of a 16th step */
-    uint8_t prob;       /* 0..100 */
-    int8_t  timing;     /* -50..+50 percent of a 16th step */
-    uint8_t timing_set; /* 1 if non-zero micro-timing offset */
-    int16_t tick_off;   /* exact signed sub-step offset in ticks (-120..+119) */
+    int16_t  note;       /* 0..127 or -1 (rest) */
+    uint16_t gate;       /* 1..3200 percent of a 16th step (up to 32 steps) */
+    uint8_t  velocity;   /* 1..127 (0 if rest) */
+    uint8_t  prob;       /* 0..100 */
+    int8_t   timing;     /* -50..+50 percent of a 16th step */
+    uint8_t  timing_set; /* 1 if non-zero micro-timing offset */
+    int16_t  tick_off;   /* exact signed sub-step offset in ticks (-120..+119) */
 } TbMpcVoice;
 
 typedef struct TbMpcCell {

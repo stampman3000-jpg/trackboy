@@ -83,14 +83,14 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
         int tick_off = clamp_i((int)off_ticks, -120, 119);
         int timing_pct = clamp_i((int)lround((double)tick_off * 100.0 / (double)MPC_TICKS_PER_STEP), -50, 50);
         int gate_pct = rn->length > 0
-            ? clamp_i((int)lround((double)rn->length * 100.0 / (double)MPC_TICKS_PER_STEP), 1, 200)
+            ? clamp_i((int)lround((double)rn->length * 100.0 / (double)MPC_TICKS_PER_STEP), 1, 3200)
             : 100;
 
         TbMpcVoice v;
         memset(&v, 0, sizeof v);
         v.note = (int16_t)(rn->note & 0x7fu);
         v.velocity = rn->vel ? rn->vel : 1;
-        v.gate = (uint8_t)gate_pct;
+        v.gate = (uint16_t)gate_pct;
         v.prob = rn->prob <= 100 ? rn->prob : 100;
         v.timing = (int8_t)timing_pct;
         v.timing_set = (uint8_t)(tick_off != 0 ? 1 : 0);

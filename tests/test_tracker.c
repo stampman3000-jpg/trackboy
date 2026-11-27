@@ -155,7 +155,7 @@ static void full_eight_pattern_roundtrip(void) {
             for (int i = 0; i < TB_STEPS; ++i) {
                 TbStep *s = &tr->step[i];
                 s->note = (int16_t)((slot * 41 + t * 7 + i) % 128);
-                s->velocity = (uint8_t)(1 + (slot + t + i) % 127); s->gate = (uint8_t)(1 + (slot * 17 + i) % 200);
+                s->velocity = (uint8_t)(1 + (slot + t + i) % 127); s->gate = (uint8_t)(1 + (slot * 17 + i) % TB_GATE_MAX_CODE);
                 s->timing = (int8_t)((slot * 13 + t + i) % 101 - 50); s->timing_set = 1;
                 s->hits = (uint8_t)(1 + i % 8); s->rate = (uint8_t)(i % TB_RATES);
                 s->period = 4; s->offset = 1; s->cycles = (uint8_t)(0x10 | ((slot + t + i) & 15));
@@ -559,10 +559,10 @@ static void full_state_roundtrip(void) {
         TbTrack *tr = &e.pattern.track[t];
         tr->length = (uint8_t)(64 - t); tr->division = (uint8_t)(t % TB_DIVISIONS);
         tr->channel = (uint8_t)(15 - t); tr->muted = (uint8_t)(t % 2);
-        tr->default_velocity = 127; tr->default_gate = 200; tr->bend_range = 24;
+        tr->default_velocity = 127; tr->default_gate = TB_GATE_MAX_CODE; tr->bend_range = 24;
         for (int i = 0; i < TB_STEPS; ++i) {
             TbStep *s = &tr->step[i]; s->note = (int16_t)((i + t) % 128);
-            s->velocity = 127; s->gate = 200; s->bend = (int16_t)(i % 2 ? 200 : -200); s->bend_set = 1;
+            s->velocity = 127; s->gate = TB_GATE_MAX_CODE; s->bend = (int16_t)(i % 2 ? 200 : -200); s->bend_set = 1;
             s->timing = (int8_t)(i % 2 ? 50 : -50); s->timing_set = 1;
             s->hits = 8; s->rate = 6; s->period = 16; s->offset = 16; s->cycles = 0x1f;
         }
@@ -573,6 +573,18 @@ static void full_state_roundtrip(void) {
     CHECK(n > 6000 && n < sizeof state && tb_load(&restored, state));
     CHECK(!memcmp(&e.pattern, &restored.pattern, sizeof e.pattern));
     CHECK(!tb_save(&e, state, 128));
+    /* Long gate curve: 1..100 = 1..100%, 101..162 = 1.5..32.0 steps (0.5-step clicks). */
+    CHECK(tb_gate_code_to_pct(1) == 1 && tb_gate_code_to_pct(100) == 100);
+    CHECK(tb_gate_code_to_pct(101) == 150 && tb_gate_code_to_pct(102) == 200);
+    CHECK(tb_gate_code_to_pct(162) == 3200);
+    CHECK(tb_gate_pct_to_code(80) == 80 && tb_gate_pct_to_code(150) == 101 && tb_gate_pct_to_code(3200) == 162);
+    /* Verify MIDI engine holds a 32-step gate (code 162 = 8.0 beats at 1/16). */
+    Log gl = {0}; TbEngine ge; tb_init(&ge, capture, &gl);
+    tb_set_length(&ge, 0, 64);
+    note(&ge, 0, 0, 48, TB_GATE_MAX_CODE, 0);
+    at(&ge, 0.0);
+    CHECK(gl.count == 1 && gl.event[0].status == 0x90 && gl.event[0].a == 48);
+    CHECK(fabs(ge.voice[0].end - 8.0) < 1e-6);
 }
 
 static void microtiming_state_roundtrip(void) {
@@ -877,7 +889,7 @@ static void roll_state_compatibility(void) {
             for (int i = 0; i < TB_STEPS; ++i) {
                 TbStep *s = &tr->step[i];
                 s->note = (int16_t)((i + t) % 128); s->velocity = (uint8_t)(1 + i % 127);
-                s->gate = (uint8_t)(1 + i % 200); s->rate = (uint8_t)((i + t) % TB_RATES);
+                s->gate = (uint8_t)(1 + i % TB_GATE_MAX_CODE); s->rate = (uint8_t)((i + t) % TB_RATES);
                 s->timing = (int8_t)(i % 101 - 50); s->timing_set = 1;
                 s->period = 4; s->offset = 1; s->cycles = (uint8_t)(0x10 | (i % 16));
                 s->roll_length = (uint8_t)(1 + (i + t + slot) % TB_STEPS);

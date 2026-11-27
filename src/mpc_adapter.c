@@ -573,6 +573,22 @@ static void native_step_range(int step, int64_t *t0, int64_t *t1) {
     *t1 = (int64_t)step * 240 + 120;
 }
 
+static int format_gate_pct(int pct, char *buf, int n) {
+    if (pct <= 100) return snprintf(buf, n, "%d%%", pct);
+    if (pct % 100 == 0) return snprintf(buf, n, "%d st", pct / 100);
+    if (pct % 50 == 0) return snprintf(buf, n, "%d.5 st", pct / 100);
+    return snprintf(buf, n, "%.1f st", pct / 100.0);
+}
+
+static void format_gate_cell(int pct, char *buf, size_t n) {
+    if (pct <= 0) { snprintf(buf, n, "G--"); return; }
+    pct = limit(pct, 1, TB_GATE_MAX_PCT);
+    if (pct <= 100) snprintf(buf, n, "G%d", pct);
+    else if (pct % 100 == 0) snprintf(buf, n, "G%ds", pct / 100);
+    else if (pct % 50 == 0) snprintf(buf, n, "G%d.5", pct / 100);
+    else snprintf(buf, n, "G%.1f", pct / 100.0);
+}
+
 static TbMpcVoice native_make_voice(int step, int note, int vel, int gate, int timing_pct, int prob) {
     TbMpcVoice v;
     memset(&v, 0, sizeof v);
@@ -584,7 +600,7 @@ static TbMpcVoice native_make_voice(int step, int note, int vel, int gate, int t
     }
     v.note = (int16_t)limit(note, 0, 127);
     v.velocity = (uint8_t)limit(vel, 1, 127);
-    v.gate = (uint8_t)limit(gate, 1, 200);
+    v.gate = (uint16_t)limit(gate, 1, TB_GATE_MAX_PCT);
     v.prob = (uint8_t)limit(prob, 0, 100);
     v.timing = (int8_t)limit(timing_pct, -50, 50);
     v.timing_set = (uint8_t)(off_ticks != 0 ? 1 : 0);
@@ -595,7 +611,7 @@ static TbMpcVoice native_make_voice(int step, int note, int vel, int gate, int t
 static void native_voice_to_raw(int step, const TbMpcVoice *v, TbMpcRawNote *rn) {
     int64_t tick = (int64_t)step * 240 + (int64_t)v->tick_off;
     if (tick < 0) tick = 0;
-    int64_t len = (int64_t)lround((double)limit(v->gate ? v->gate : 100, 1, 200) * 240.0 / 100.0);
+    int64_t len = (int64_t)lround((double)limit(v->gate ? v->gate : 100, 1, TB_GATE_MAX_PCT) * 240.0 / 100.0);
     if (len < 1) len = 1;
     rn->tick = tick;
     rn->length = len;
@@ -1142,7 +1158,7 @@ static void set_param(void *inst, const char *key, const char *val) {
                 if (rot < 0) rot += len;
                 int note = tb_pattern_input_pitch(p, t, s->eu_note[t]);
                 int vel = limit(s->eu_velocity[t], 1, 127);
-                int gate = tr->default_gate ? tr->default_gate : 80;
+                int gate = tb_gate_code_to_pct(tr->default_gate ? tr->default_gate : 80);
                 for (int i = 0; i < len; ++i) {
                     int pos = (i - rot + len) % len;
                     int on = pulses && ((pos * pulses) % len < pulses);
@@ -1242,14 +1258,15 @@ static void set_param(void *inst, const char *key, const char *val) {
         v = limit(v, 1, 127);
         if (tr->velocity_fixed != v) { tb_checkpoint(e); tr->velocity_fixed = (uint8_t)v; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "gate")) {
-        v = limit(v, 1, 200);
+        v = limit(v, 1, TB_GATE_MAX_CODE);
         if (s->mpc_snap.connected) {
             TbMpcLane *ml = native_selected_lane(s);
             if (!ml) return;
             TbMpcCell *mc = &ml->step[p->selected_step];
-            if (mc->count > 0 && mc->voice[0].gate != v) {
+            int pct = tb_gate_code_to_pct(v);
+            if (mc->count > 0 && mc->voice[0].gate != (uint16_t)pct) {
                 TbMpcCell next_cell = *mc;
-                for (unsigned i = 0; i < next_cell.count; ++i) next_cell.voice[i].gate = (uint8_t)v;
+                for (unsigned i = 0; i < next_cell.count; ++i) next_cell.voice[i].gate = (uint16_t)pct;
                 native_commit_cell(s, ml, p->selected_step, &next_cell);
             }
             return;
@@ -1356,7 +1373,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         v = limit(v, 1, 127);
         if (tr->default_velocity != v) { tb_checkpoint(e); tr->default_velocity = (uint8_t)v; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "default_gate")) {
-        v = limit(v, 1, 200);
+        v = limit(v, 1, TB_GATE_MAX_CODE);
         if (tr->default_gate != v) { tb_checkpoint(e); tr->default_gate = (uint8_t)v; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "bend_range")) {
         v = limit(v, 1, 24);
@@ -1699,9 +1716,9 @@ static int grid_text(Adapter *s, int track, int row, int on, int wide, char *buf
             snprintf(velocity, sizeof velocity, "...");
         }
         if (wide) {
-            char gate[8], prob[8];
+            char gate[16], prob[8];
             if (mc->count > 0) {
-                snprintf(gate, sizeof gate, "G%u", mc->voice[0].gate);
+                format_gate_cell(mc->voice[0].gate, gate, sizeof gate);
                 snprintf(prob, sizeof prob, "P%u", mc->voice[0].prob);
             } else {
                 snprintf(gate, sizeof gate, "G--");
@@ -1731,8 +1748,8 @@ static int grid_text(Adapter *s, int track, int row, int on, int wide, char *buf
     if (v->note >= 0 && v->velocity) snprintf(velocity, sizeof velocity, "%03d", v->velocity);
     else snprintf(velocity, sizeof velocity, "...");
     if (wide) {
-        char gate[8], hits[8];
-        if (v->gate) snprintf(gate, sizeof gate, "G%d", v->gate);
+        char gate[16], hits[8];
+        if (v->gate) format_gate_cell(tb_gate_code_to_pct(v->gate), gate, sizeof gate);
         else snprintf(gate, sizeof gate, "G--");
         if (v->hits) snprintf(hits, sizeof hits, "R%d", v->hits);
         else snprintf(hits, sizeof hits, "R-");
@@ -1831,8 +1848,8 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             }
             if (!strcmp(key, "velocity")) return snprintf(buf, n, "%d", v0 ? v0->velocity : 100);
             if (!strcmp(key, "velocity_display")) return v0 ? snprintf(buf, n, "%u", v0->velocity) : snprintf(buf, n, "---");
-            if (!strcmp(key, "gate")) return snprintf(buf, n, "%d", v0 ? v0->gate : 100);
-            if (!strcmp(key, "gate_display")) return v0 ? snprintf(buf, n, "%u%%", v0->gate) : snprintf(buf, n, "---");
+            if (!strcmp(key, "gate")) return snprintf(buf, n, "%d", v0 ? tb_gate_pct_to_code(v0->gate) : 100);
+            if (!strcmp(key, "gate_display")) return v0 ? format_gate_pct(v0->gate, buf, n) : snprintf(buf, n, "---");
             if (!strcmp(key, "timing")) return snprintf(buf, n, "%d", v0 ? v0->timing : 0);
             if (!strcmp(key, "timing_display")) {
                 if (!v0) return snprintf(buf, n, "---");
@@ -1885,7 +1902,12 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "velocity_scale_display")) return snprintf(buf, n, "%d%%", tr->velocity_scale);
     if (!strcmp(key, "velocity_fixed")) return snprintf(buf, n, "%d", tr->velocity_fixed);
     if (!strcmp(key, "gate")) return snprintf(buf, n, "%d", step->gate ? step->gate : tr->default_gate);
-    if (!strcmp(key, "gate_display")) return step->gate ? snprintf(buf, n, "%d%%", step->gate) : snprintf(buf, n, "DEF %d%%", tr->default_gate);
+    if (!strcmp(key, "gate_display")) {
+        char gbuf[16];
+        int code = step->gate ? step->gate : tr->default_gate;
+        format_gate_pct(tb_gate_code_to_pct(code), gbuf, sizeof gbuf);
+        return step->gate ? snprintf(buf, n, "%s", gbuf) : snprintf(buf, n, "DEF %s", gbuf);
+    }
     if (!strcmp(key, "bend")) return snprintf(buf, n, "%d", step->bend);
     if (!strcmp(key, "bend_display")) return step->bend_set ? snprintf(buf, n, "%+.2f st", step->bend * tr->bend_range / 200.0) : snprintf(buf, n, "DEF 0.00");
     if (!strcmp(key, "timing")) return snprintf(buf, n, "%d", step->timing);
@@ -1929,6 +1951,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "swing_display")) return snprintf(buf, n, "%d%%", p->swing);
     if (!strcmp(key, "default_vel")) return snprintf(buf, n, "%d", tr->default_velocity);
     if (!strcmp(key, "default_gate")) return snprintf(buf, n, "%d", tr->default_gate);
+    if (!strcmp(key, "default_gate_display")) return format_gate_pct(tb_gate_code_to_pct(tr->default_gate), buf, n);
     if (!strcmp(key, "bend_range")) return snprintf(buf, n, "%d", tr->bend_range);
     if (!strcmp(key, "page")) return snprintf(buf, n, "%d", p->page);
     if (!strcmp(key, "page_display")) return snprintf(buf, n, "%02d-%02d", p->page * TB_PAGE_ROWS + 1, (p->page + 1) * TB_PAGE_ROWS);

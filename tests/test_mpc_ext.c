@@ -24,9 +24,10 @@ static void test_pack_chords_and_microtiming(void) {
         { 0,   240, 49, 99,  100 }, /* 5th note -> overflow */
         { 264, 240, 36, 110, 100 }, /* step 1, +24t (+10%) */
         { 456, 480, 42, 95,  50  }, /* step 2, -24t (-10%), gate 200% */
+        { 720, 7680, 48, 100, 100 }, /* step 3, 32-step hold (3200%) */
     };
     TbMpcLane lane;
-    tb_mpc_ext_pack_clip(1, 1, 4, 7680, notes, 7, &lane); /* 32 steps */
+    tb_mpc_ext_pack_clip(1, 1, 4, 7680, notes, 8, &lane); /* 32 steps */
     assert(lane.valid && lane.mpc_col == 1 && lane.length == 32 && lane.overflow == 1);
     assert(lane.step[0].count == 4 && lane.step[0].overflow == 1);
     assert(lane.step[0].voice[0].note == 36 && lane.step[0].voice[0].velocity == 127);
@@ -39,6 +40,8 @@ static void test_pack_chords_and_microtiming(void) {
     assert(lane.step[2].count == 1 && lane.step[2].voice[0].note == 42 &&
            lane.step[2].voice[0].timing == -10 && lane.step[2].voice[0].tick_off == -24 &&
            lane.step[2].voice[0].gate == 200 && lane.step[2].voice[0].prob == 50);
+    assert(lane.step[3].count == 1 && lane.step[3].voice[0].note == 48 &&
+           lane.step[3].voice[0].gate == 3200);
 }
 
 typedef struct {

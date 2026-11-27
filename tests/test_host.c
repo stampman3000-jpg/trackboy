@@ -338,11 +338,13 @@ int main(void) {
     /* The four Q-Link targets edit the selected step through real VST params. */
     fx->setParameter(fx, param("pitch"), 62.0f / 127.0f);
     fx->setParameter(fx, param("velocity"), 110.0f / 126.0f);
-    fx->setParameter(fx, param("gate"), 119.0f / 199.0f);
+    fx->setParameter(fx, param("gate"), 100.0f / 161.0f); /* code 101 = 1.5 steps */
     fx->setParameter(fx, param("bend"), 0.75f);
     display(fx, "pitch", text); CHECK(!strcmp(text, "D3"));
     display(fx, "velocity", text); CHECK(!strcmp(text, "111"));
-    display(fx, "gate", text); CHECK(!strcmp(text, "120%"));
+    display(fx, "gate", text); CHECK(!strcmp(text, "1.5 st"));
+    fx->setParameter(fx, param("gate"), 1.0f); /* code 162 = 32 steps */
+    display(fx, "gate", text); CHECK(!strcmp(text, "32 st"));
     display(fx, "bend", text); CHECK(!strcmp(text, "+1.00 st"));
     fx->setParameter(fx, param("timing"), 0.25f);
     display(fx, "timing", text); CHECK(!strcmp(text, "-25%"));
@@ -373,7 +375,7 @@ int main(void) {
     fx->setParameter(fx, param("period"), 0);
     fx->setParameter(fx, param("pitch"), 60.0f / 127.0f);
     fx->setParameter(fx, param("velocity"), 99.0f / 126.0f);
-    fx->setParameter(fx, param("gate"), 79.0f / 199.0f);
+    fx->setParameter(fx, param("gate"), 79.0f / 161.0f);
     fx->setParameter(fx, param("bend"), 0.5f);
     fx->setParameter(fx, param("advance"), 1.0f / 16.0f);
 
@@ -447,7 +449,7 @@ int main(void) {
     fx->setParameter(fx, param("page"), 2.0f / 3.0f);
     fx->setParameter(fx, param("wide_1"), 1); /* track 5, row 33 */
     input(fx, 0x90, 72, 112);
-    fx->setParameter(fx, param("gate"), 74.0f / 199.0f);
+    fx->setParameter(fx, param("gate"), 74.0f / 161.0f);
     fx->setParameter(fx, param("hits"), 3.0f / 8.0f);
     display(fx, "wide_1", text); CHECK(strstr(text, "C4") && strstr(text, "G75") && strstr(text, "R3"));
     display(fx, "selected", text); CHECK(strstr(text, "T5") && strstr(text, "33"));
@@ -1151,6 +1153,25 @@ int main(void) {
         display(fx, "cell_2", text); CHECK(text[0] == '\0');
         display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
         display(fx, "cell_33", text); CHECK(strstr(text, "D1") != NULL);
+
+        /* Long native gate: setting gate to max (code 162 = 32 steps) writes 7680 ticks to MPC. */
+        fx->setParameter(fx, param("cell_1"), 1.0f);
+        fx->setParameter(fx, param("gate"), 1.0f);
+        int got_long = 0;
+        for (int tries = 0; tries < 50 && !got_long; ++tries) {
+            process(fx);
+            pthread_mutex_lock(&nm.mu);
+            for (int i = 0; i < nm.count; ++i) {
+                if (nm.notes[i].tick == 0 && nm.notes[i].len == 7680) { got_long = 1; break; }
+            }
+            pthread_mutex_unlock(&nm.mu);
+            if (!got_long) {
+                struct timespec ts = { 0, 20000000L };
+                nanosleep(&ts, NULL);
+            }
+        }
+        CHECK(got_long);
+        wait_display(fx, "gate", "32 st");
 
         /* Per-track transpose +1 / -1 rewrites all notes on the live MPC clip. */
         fx->setParameter(fx, param("track_up"), 1);

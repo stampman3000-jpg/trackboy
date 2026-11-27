@@ -18,13 +18,30 @@
 #define TB_SCALE_RYTM 6
 #define TB_SCALE_MPC_DRUMS 7
 #define TB_SCALES 8
+#define TB_GATE_MAX_CODE 162  /* 1..100 = 1..100%, 101..162 = 1.5..32.0 steps (0.5-step clicks) */
+#define TB_GATE_MAX_PCT  3200 /* 32 steps (7680 ticks at 960 PPQ) */
+
+static inline int tb_gate_code_to_pct(int code) {
+    if (code <= 0) return 0;
+    if (code <= 100) return code;
+    if (code > TB_GATE_MAX_CODE) code = TB_GATE_MAX_CODE;
+    return 100 + (code - 100) * 50;
+}
+
+static inline int tb_gate_pct_to_code(int pct) {
+    if (pct <= 1) return 1;
+    if (pct <= 100) return pct;
+    if (pct >= TB_GATE_MAX_PCT) return TB_GATE_MAX_CODE;
+    int code = 100 + (pct - 100 + 25) / 50;
+    return code > TB_GATE_MAX_CODE ? TB_GATE_MAX_CODE : code;
+}
 
 struct TbStep {
     int16_t note;       /* MIDI note, TB_REST or TB_NOTE_OFF */
     int16_t bend;       /* -200..200: fraction of the track's configured bend range */
     int8_t timing;      /* -50..50 percent of a step, negative = early */
     uint8_t velocity;   /* 0 = track default, otherwise 1..127 */
-    uint8_t gate;       /* 0 = track default, otherwise 1..200 percent */
+    uint8_t gate;       /* 0 = track default, otherwise 1..TB_GATE_MAX_CODE */
     uint8_t bend_set;   /* distinguishes unset from an explicitly centred bend */
     uint8_t timing_set; /* distinguishes unset from explicitly centred timing */
     uint8_t hits;       /* 0 = unset/normal, otherwise total hits, including the first */

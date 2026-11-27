@@ -130,6 +130,7 @@ static int load_pattern(TbPattern *result, const char *text) {
         if (tr->channel > 15 || tr->muted > 1 || tr->length < 1 || tr->length > TB_STEPS || tr->division >= TB_DIVISIONS ||
             old_advance > 16 || !tr->default_velocity || tr->default_velocity > 127 || !tr->default_gate ||
             tr->default_gate > 200 || !tr->bend_range || tr->bend_range > 24) return 0;
+        if (tr->default_gate > TB_GATE_MAX_CODE) tr->default_gate = (uint8_t)tb_gate_pct_to_code(tr->default_gate);
         for (int i = 0; i < TB_STEPS; ++i) {
             TbStep *s = &tr->step[i]; unsigned code = raw[k++];
             s->note = code == 0 ? TB_REST : code == 1 ? TB_NOTE_OFF : (int16_t)(code - 2);
@@ -163,6 +164,7 @@ static int load_pattern(TbPattern *result, const char *text) {
                 s->period > 16 || (s->cycles & ~0x1f) || (!(s->cycles & 0x10) && s->cycles) ||
                 (!s->period && s->cycles) ||
                 (s->period == 0 ? s->offset != 0 : (s->offset < 1 || s->offset > s->period))) return 0;
+            if (s->gate > TB_GATE_MAX_CODE) s->gate = (uint8_t)tb_gate_pct_to_code(s->gate);
         }
     }
     if (k != raw_size - 4) return 0;
