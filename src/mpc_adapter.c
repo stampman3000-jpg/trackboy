@@ -131,6 +131,8 @@ typedef struct {
     uint64_t keyboard_shift_until_ms;
     int range_active, range_anchor, range_track, range_slot;
     int clipboard_notice, clipboard_notice_frames;
+    uint64_t created_ms;
+    int bridge_missing;
     int eu_pulses[TB_TRACKS], eu_rotate[TB_TRACKS], eu_note[TB_TRACKS], eu_velocity[TB_TRACKS];
 } Adapter;
 
@@ -141,7 +143,7 @@ static const char *CHANGED_KEYS[] = {
     "cycle_1", "cycle_2", "cycle_3", "cycle_4", "timing", "pattern", "destination",
     "scale", "root", "swing", "ui_mode", "popup_step", "popup_track", "advance_mode", "advance_by",
     "eu_pulses", "eu_rotate", "eu_note", "eu_velocity", "roll_length", "roll_end_velocity", "key_scope", "input_scale",
-    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "row_cursor"
+    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "row_cursor"
 };
 enum { CHANGED_COUNT = (int)(sizeof CHANGED_KEYS / sizeof CHANGED_KEYS[0]) };
 #define CHANGED_ALL ((UINT64_C(1) << CHANGED_COUNT) - 1)
@@ -475,6 +477,20 @@ static void native_capture_slot(Adapter *s, int slot) {
     }
 }
 
+static void update_bridge_banner(Adapter *s) {
+    int missing = 0;
+    if (!s->mpc_snap.connected && !tb_mpc_ext_active(&s->mpc_ext)) {
+        uint64_t now = monotonic_ms();
+        if (s->created_ms == 0 || now == 0 || now >= s->created_ms + 1500) {
+            missing = 1;
+        }
+    }
+    if (missing != s->bridge_missing) {
+        s->bridge_missing = missing;
+        s->changed |= CHANGED_ALL;
+    }
+}
+
 static int sync_mpc_ext(Adapter *s) {
     tb_mpc_ext_set_row(&s->mpc_ext, 0u); /* Always mirror live MPC Row 0; P1..P8 bank swaps clips on Row 0 */
     if (!tb_mpc_ext_active(&s->mpc_ext)) {
@@ -493,9 +509,11 @@ static int sync_mpc_ext(Adapter *s) {
             }
             s->changed |= CHANGED_ALL;
         }
+        update_bridge_banner(s);
         return 0;
     }
     if (tb_mpc_ext_pending_writes(&s->mpc_ext) > 0) {
+        update_bridge_banner(s);
         return s->mpc_snap.connected != 0;
     }
     unsigned gen = tb_mpc_ext_generation(&s->mpc_ext);
@@ -538,6 +556,7 @@ static int sync_mpc_ext(Adapter *s) {
             s->changed |= CHANGED_ALL;
         }
     }
+    update_bridge_banner(s);
     return s->mpc_snap.connected != 0;
 }
 
@@ -813,6 +832,7 @@ static void *create(const char *dir) {
     s->audition_note = s->audition_input_note = -1;
     s->native_chord_track = s->native_chord_step = -1;
     s->cursor_mpc_col = -1;
+    s->created_ms = monotonic_ms();
     for (int i = 0; i < TB_MPC_EXT_MAX_COLS; ++i) s->mpc_play_row[i] = -1;
     tb_view_store_init(&s->view_store, NULL);
     s->port_id = random_port_identity();
@@ -1829,6 +1849,10 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "ui_mode")) return snprintf(buf, n, "%d", s->ui_mode);
     if (!strcmp(key, "track_page")) return snprintf(buf, n, "%d", s->track_page);
     if (!strcmp(key, "screen_mode")) return snprintf(buf, n, "%d", s->ui_mode == 2 ? 2 + s->track_page : s->ui_mode);
+    if (!strcmp(key, "bridge_missing")) {
+        update_bridge_banner(s);
+        return snprintf(buf, n, "%d", s->bridge_missing);
+    }
     if (!strcmp(key, "popup_step")) return snprintf(buf, n, "%d", s->ui_mode == 1);
     if (!strcmp(key, "popup_track")) return snprintf(buf, n, "%d", s->ui_mode == 2);
     if (!strcmp(key, "row_cursor")) return snprintf(buf, n, "%d", p->selected_step);
@@ -1984,7 +2008,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
         for (int i = 0; i < TB_TRACKS; ++i) if (s->port[i] < 0) return snprintf(buf, n, "MIDI PORT ERROR");
         char name[32]; tb_devices_name(&s->devices, tr->destination, name, sizeof name);
         if (s->port_conflict) return snprintf(buf, n, "TB %08x / ID CHANGED / CH %d", (unsigned)s->port_id, tr->channel + 1);
-        if (tr->destination) return snprintf(buf, n, "MPC + %s / CH %d", name, tr->channel + 1);
+        if (tr->destination) return snprintf(buf, n, "NO BRIDGE - MIDI: %s / CH %d", name, tr->channel + 1);
         return snprintf(buf, n, "bridge not found - MIDI mode");
     }
     if (!strcmp(key, "state")) {

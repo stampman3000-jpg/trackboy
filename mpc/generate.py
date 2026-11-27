@@ -130,6 +130,7 @@ for target in ("velocity_scale", "velocity_fixed"):
 params += [
     {"key": "track_page", "name": "Track Popup Page", "options": ["TRACK", "TOOLS"], "default": "TRACK"},
     {"key": "screen_mode", "name": "Screen Visibility", "options": ["Grid", "Step", "Track", "Tools"], "default": "Grid"},
+    {"key": "bridge_missing", "name": "Bridge Missing", "options": ["Off", "On"], "default": "Off"},
 ]
 locked = (HERE / "params.lock").read_text().splitlines()
 if [p["key"] for p in params][:len(locked)] != locked:

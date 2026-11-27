@@ -651,6 +651,24 @@ for _, page in pages:
             placed['bounds']['acceptsHWFocus'] = 'No'
 
 
+def _draw_bridge_banner(w=1050, h=24):
+    """Render 2x-supersampled amber top-bar banner shown when clip-bridge is absent."""
+    img = Image.new('RGBA', (w * SS, h * SS), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle(
+        (1, 1, w * SS - 2, h * SS - 2),
+        radius=4 * SS, fill='#281808', outline='#e9a94f', width=2,
+    )
+    _draw_stripes(draw, 10 * SS, 5 * SS, height=13 * SS, colors=('#e9a94f', '#ffd285', '#e9a94f'))
+    _draw_stripes(draw, (w - 24) * SS, 5 * SS, height=13 * SS, colors=('#e9a94f', '#ffd285', '#e9a94f'))
+    draw.text(
+        ((w // 2) * SS, (h // 2) * SS),
+        'BRIDGE NOT FOUND  —  MIDI FALLBACK MODE   (INSTALL CLIP-BRIDGE FOR NATIVE CLIPS)',
+        fill='#ffe2ad', font=font(12 * SS, bold=True), anchor='mm',
+    )
+    return img.resize((w, h), Image.Resampling.LANCZOS)
+
+
 def popup_matte(component, mode, panel_y):
     matte = deepcopy(component)
     matte['bounds']['bounds'] = '0 0 1280 628'
@@ -691,6 +709,22 @@ for page_no, page in pages:
     first_popup = next(i for i, c in enumerate(page) if any(
         h in tuple(f'IndexedEnabling/{idx}/4/Parameter {params["screen_mode"]}' for idx in (1, 2, 3))
         for h in c['bounds']['additionalInvalidatingHandles']))
+    if 'bridge_missing' in params and mode_images:
+        banner_file = 'tb_bridge_banner.png'
+        _draw_bridge_banner(1050, 24).save(skin / banner_file)
+        banner = deepcopy(mode_images[0])
+        banner['bounds']['bounds'] = '214 2 1050 24'
+        banner['bounds']['acceptsHWFocus'] = 'No'
+        banner['bounds']['additionalInvalidatingHandles'] = [
+            f'IndexedEnabling/1/2/Parameter {params["bridge_missing"]}'
+        ]
+        banner['handle remapping']['map'] = []
+        banner['componentData'] = {
+            'version': 1, 'name': 'Bridge missing banner', 'type': 'Image',
+            'data': {'version': 2, 'imageType': 'Regular', 'colour': '0', 'image': banner_file},
+        }
+        page.insert(first_popup, banner)
+        first_popup += 1
     for offset, component in enumerate(mode_images):
         page.insert(first_popup + offset, component)
     if len(mode_images) != 6:

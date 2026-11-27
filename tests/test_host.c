@@ -519,7 +519,7 @@ int main(void) {
     fx->setParameter(fx, param("destination"), 3.0f / 25.0f);
     wait_display(fx, "destination", "Elektron Digitone II");
     fx->setParameter(fx, param("channel"), 2.0f / 15.0f); /* channel 3 */
-    wait_display(fx, "port_status", "MPC + Elektron Digitone II / CH 3");
+    wait_display(fx, "port_status", "NO BRIDGE - MIDI: Elektron Digitone II / CH 3");
     display(fx, "head_1", text); CHECK(!strcmp(text, "1:16 H"));
     input(fx, 0x90, 60, 100);
     time_info.flags |= 1 << 1; time_info.ppqPos = 0;
@@ -1145,6 +1145,7 @@ int main(void) {
 
         fx = VSTPluginMain(master); CHECK(fx);
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        CHECK(fx->getParameter(fx, param("bridge_missing")) < 0.5f);
         display(fx, "head_1", text); CHECK(!strcmp(text, "Drums DRM"));
         display(fx, "head_2", text); CHECK(text[0] == '\0');
         display(fx, "cell_2", text); CHECK(text[0] == '\0');
@@ -1299,13 +1300,27 @@ int main(void) {
         fx->setParameter(fx, param("head_1"), 1.0f);
         display(fx, "port_status", text); CHECK(strstr(text, "OVF +1!") != NULL);
 
-        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
-        unsetenv("TB_MPC_EXT_SOCK");
+        /* Stopping the bridge drops back to MIDI mode and raises the top banner. */
         atomic_store(&nm.stop, 1);
         shutdown(nm.lfd, SHUT_RDWR);
         close(nm.lfd);
         pthread_join(th, NULL);
         unlink(nm.path);
+        int banner_on = 0;
+        for (int tries = 0; tries < 60; ++tries) {
+            process(fx);
+            if (fx->getParameter(fx, param("bridge_missing")) > 0.5f) {
+                banner_on = 1;
+                break;
+            }
+            struct timespec ts = { 0, 50000000L };
+            nanosleep(&ts, NULL);
+        }
+        CHECK(banner_on);
+        wait_display(fx, "port_status", "bridge not found - MIDI mode");
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        unsetenv("TB_MPC_EXT_SOCK");
         pthread_mutex_destroy(&nm.mu);
     }
     dlclose(fake);
