@@ -35,7 +35,6 @@ def font(size, bold=False):
     directory = os.environ.get('TRACKERBOY_SKIN_FONT_DIR')
     candidates = [str(Path(directory) / family)] if directory else []
     candidates.extend((
-        f'/private/tmp/trackerboy-toolchain-181/upstream/tools/html_art/fonts/{family}',
         '/System/Library/Fonts/HelveticaNeue.ttc',
         '/System/Library/Fonts/Supplemental/Arial Bold.ttf' if bold else '/System/Library/Fonts/Supplemental/Arial.ttf',
         'LiberationSans-Bold.ttf' if bold else 'LiberationSans-Regular.ttf',

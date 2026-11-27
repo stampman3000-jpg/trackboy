@@ -53,8 +53,12 @@ exec sh "$target/install.sh" "$@"
 INSTALL_TXT = """TrackBoy (MPC OS 3.10.1) — Quick Install
 ========================================
 
-This zip bundles BOTH the TrackBoy VST2 plugin and the mpc-clip-bridge addin
-so you get native MPC multi-track & Clip Matrix editing right out of the box.
+This zip bundles the TrackBoy VST2 plugin and the optional mpc-clip-bridge
+addin. The plugin works on its own over MIDI. Install the bridge if you want
+TrackBoy to read and write MPC sequence clips natively (with MPC undo).
+
+The addin is unofficial and experimental. Back up your projects first. It is
+not affiliated with Akai Professional / inMusic.
 
 Step 1 — Install the TrackBoy VST2 plugin
 -----------------------------------------
@@ -63,26 +67,39 @@ Copy the folder:
 onto your MPC SD card / SSD inside:
   VST2 Plugins/
 
-Step 2 — Install mpc-clip-bridge (recommended; required for native MPC clips)
------------------------------------------------------------------------------
+Step 2 — Install mpc-clip-bridge (optional, for native MPC clips)
+-----------------------------------------------------------------
 Enable Developer Mode SSH on your MPC, then copy the clip-bridge/ folder to
 your MPC and run the auto-arch installer:
 
   scp -r clip-bridge root@<MPC_IP>:/tmp/clip-bridge
   ssh -t root@<MPC_IP> "sh /tmp/clip-bridge/install-bridge.sh"
 
-The installer automatically detects Gen 1 (armhf) vs Gen 2 (aarch64), places
-the systemd drop-in so it survives reboots, and offers to restart MPC.
+The installer detects Gen 1 (armhf) vs Gen 2 (aarch64), arranges for the
+addin to load when the MPC app starts (including after reboot), and offers
+to restart MPC.
+
+The bridge only arms when the running MPC app matches a known firmware
+profile (GNU Build ID and hook prologues). Otherwise it stays inert.
+
+Supported firmware: MPC OS 3.10.1.12
+- Gen 1 (armhf): One, One+, Live, Live II, X, X SE, Key 37, Key 61.
+  Verified on MPC One.
+- Gen 2 (aarch64): One G2, XL, Live III, Key 37 G2.
+  Experimental / untested on hardware.
+- Original Force is not supported. The bridge will not arm; TrackBoy still
+  runs in MIDI fallback.
 
 Notes:
-- MIDI fallback: if you skip Step 2 (or update MPC firmware later so the bridge
-  safely stays inert), TrackBoy automatically falls back to MIDI mode and
-  displays an amber "BRIDGE NOT FOUND — MIDI FALLBACK MODE" banner across the
-  top bar until the bridge is available.
-- Gen 1 MPC One (3.10.1.12, armhf): verified on hardware.
-- Gen 2 (3.10.1.12, aarch64): experimental / untested on hardware.
-- Revert / uninstall clip-bridge anytime on the MPC:
-    sh /data/mpc-addins/clip-bridge/uninstall.sh
+- MIDI fallback: if you skip Step 2, disable the bridge, or the firmware
+  does not match, TrackBoy falls back to MIDI and shows an amber
+  "BRIDGE NOT FOUND — MIDI FALLBACK MODE" banner until the bridge connects.
+- To uninstall:
+    ssh -t root@<MPC_IP> "sh /data/mpc-addins/clip-bridge/uninstall.sh"
+- To leave it installed but disabled, create the file
+  /data/mpc-addins/clip-bridge/disabled and restart the MPC app
+  (systemctl restart acvs), or set MPC_CLIP_BRIDGE_DISABLE=1 in the
+  environment used to launch MPC.
 """
 
 

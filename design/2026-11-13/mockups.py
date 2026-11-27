@@ -4,12 +4,14 @@
 The mockups are illustrative and do not alter the installed plugin. They use
 Titillium Web and Roboto, the two live fonts established by the Open MPC probe.
 """
+import os
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).resolve().parent
-TITILLIUM = Path('/private/tmp/mpcboy-toolchain-current/tools/html_art/fonts')
-ROBOTO = Path('/Users/johnny/Projects/mpc-vst-machinedrum/libs/gearmulator-md-mm/source/jucePluginData/Roboto-VariableFont_wdth_wght.ttf')
+_default_fonts = Path(os.environ.get("MPC_VST", "/tmp/open-mpc-vst-plugins")) / "tools" / "html_art" / "fonts"
+TITILLIUM = Path(os.environ.get("TRACKERBOY_SKIN_FONT_DIR", _default_fonts))
+ROBOTO = Path(os.environ.get("TRACKERBOY_ROBOTO", str(TITILLIUM / "Roboto-VariableFont_wdth_wght.ttf")))
 
 C = {
     'host': '#171717', 'host_line': '#373737', 'bg': '#080609', 'cell': '#161419',

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-MPC_VST="${MPC_VST:-/private/tmp/mpcboy-toolchain-current}"
+if [ -z "${MPC_VST:-}" ]; then
+  echo "Set MPC_VST to an Open MPC mpc-vst-plugins checkout." >&2
+  exit 1
+fi
 mkdir -p "$here/build"
 python3 "$here/generate.py"
 "${CC:-cc}" -O2 -I"$MPC_VST/tools/vendor/force-shadow/tools" \
