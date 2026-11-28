@@ -521,6 +521,55 @@ double tb_core_step_time(const TbEngine *e, int t, long long k, double dur, int 
     return !k && at < 0 ? 0 : at;
 }
 
+/* Shared hit planning: the MIDI engine and the native clip writer both derive
+ * roll / legacy-retrigger hits from here so they can never drift apart. */
+void tb_plan_hits(TbGroup *g, const TbStep *s, double at, double dur, double next_grid,
+                  int velocity, int roll_end_velocity) {
+    g->spans_rests = s->roll_length != 0;
+    g->start = at;
+    if (g->spans_rests) {
+        g->end = at + s->roll_length * dur;
+        g->spacing = tb_rate_beats(s->rate);
+        g->count = (int)ceil((g->end - g->start) / g->spacing - EPSILON);
+        if (g->count < 1) g->count = 1;
+        g->end_velocity = roll_end_velocity;
+    } else {
+        g->end = fmax(next_grid, at + dur * 0.000001);
+        g->count = s->hits ? s->hits : 1;
+        g->spacing = g->count > 1 ? tb_rate_beats(s->rate) : dur;
+        g->end_velocity = velocity;
+    }
+}
+
+int tb_group_velocity(const TbGroup *g, int index) {
+    int velocity = g->velocity;
+    if (g->count > 1)
+        velocity = (int)lround(g->velocity + (g->end_velocity - g->velocity) * (double)index / (g->count - 1));
+    return clamp(velocity, 1, 127);
+}
+
+int tb_step_hits(const TbStep *s, int velocity, int end_velocity, int gate_code, double at,
+                 double dur, double next_grid, TbRollHit *out, int cap) {
+    TbGroup g; memset(&g, 0, sizeof g);
+    g.velocity = velocity; g.gate = gate_code;
+    tb_plan_hits(&g, s, at, dur, next_grid, velocity, end_velocity);
+    int n = 0;
+    for (int i = 0; i < g.count && n < cap; ++i) {
+        double hit = g.start + i * g.spacing;
+        if (hit >= g.end - EPSILON) break;
+        out[n].tick = (int64_t)lround(hit * 960.0);
+        double len = g.spacing * tb_gate_code_to_pct(g.gate) / 100.0 * 960.0;
+        out[n].len = (int64_t)lround(len) < 1 ? 1 : (int64_t)lround(len);
+        out[n].velocity = tb_group_velocity(&g, i);
+        ++n;
+    }
+    /* The MIDI engine is monophonic per track: the next hit cuts the previous one. */
+    for (int i = 0; i + 1 < n; ++i)
+        if (out[i + 1].tick > out[i].tick && out[i].len > out[i + 1].tick - out[i].tick)
+            out[i].len = out[i + 1].tick - out[i].tick;
+    return n;
+}
+
 void tb_core_boundary(TbEngine *e, int t, long long k, double at, double dur, int frame) {
     TbTrack *tr = &e->pattern.track[t];
     int row = (int)(k % tr->length); if (row < 0) row += tr->length;
@@ -545,19 +594,8 @@ void tb_core_boundary(TbEngine *e, int t, long long k, double at, double dur, in
     int base_velocity = s->velocity ? s->velocity : velocity_track->default_velocity;
     g->velocity = tb_track_velocity(velocity_track, base_velocity);
     g->gate = s->gate ? s->gate : tr->default_gate; g->bend = s->bend;
-    g->spans_rests = s->roll_length != 0;
-    if (g->spans_rests) {
-        g->end = at + s->roll_length * dur;
-        g->spacing = tb_rate_beats(s->rate);
-        g->count = (int)ceil((g->end - g->start) / g->spacing - EPSILON);
-        if (g->count < 1) g->count = 1;
-        g->end_velocity = tb_track_velocity(velocity_track, s->roll_end_velocity ? s->roll_end_velocity : base_velocity);
-    } else {
-        g->end = fmax(tb_core_swung_grid(k + 1, dur, e->pattern.swing), at + dur * 0.000001);
-        g->count = s->hits ? s->hits : 1;
-        g->spacing = g->count > 1 ? tb_rate_beats(s->rate) : dur;
-        g->end_velocity = g->velocity;
-    }
+    tb_plan_hits(g, s, at, dur, tb_core_swung_grid(k + 1, dur, e->pattern.swing), g->velocity,
+                 tb_track_velocity(velocity_track, s->roll_end_velocity ? s->roll_end_velocity : base_velocity));
 }
 
 void tb_core_hit(TbEngine *e, int t, double at, int frame) {
@@ -574,10 +612,8 @@ void tb_core_hit(TbEngine *e, int t, double at, int frame) {
         if (!emit(e, t, 0xe0 | v->channel, bend & 127, bend >> 7, frame)) return;
         v->bent = 1;
     }
-    int velocity = g->velocity;
-    if (g->count > 1)
-        velocity = (int)lround(g->velocity + (g->end_velocity - g->velocity) * (double)index / (g->count - 1));
-    if (emit(e, t, 0x90 | v->channel, g->note, clamp(velocity, 1, 127), frame)) {
+    int velocity = tb_group_velocity(g, index);
+    if (emit(e, t, 0x90 | v->channel, g->note, velocity, frame)) {
         v->note = g->note;
         v->end = at + g->spacing * tb_gate_code_to_pct(g->gate) / 100.0;
     } else (void)tb_core_release(e, t, frame);

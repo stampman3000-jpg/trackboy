@@ -1294,8 +1294,60 @@ static void short_forward_seek_skips_intervening_steps(void) {
     CHECK(l.event[2].status == 0x90 && l.event[2].a == 64);
 }
 
+
+/* Native-vs-MIDI parity: the native clip writer (tb_step_hits) must produce the same roll or
+ * legacy-hit note list, with the velocity ramp and timing, as tb_process() emits over MIDI. */
+typedef struct { long long base; int count; struct { int on, note, vel; long long tick; } ev[256]; } TickLog;
+static int tick_capture(void *ctx, int port, uint8_t status, uint8_t a, uint8_t b, int offset) {
+    (void)port; TickLog *l = ctx;
+    CHECK(l->count < 256);
+    l->ev[l->count].on = (status & 0xf0) == 0x90; l->ev[l->count].note = a; l->ev[l->count].vel = b;
+    l->ev[l->count].tick = (l->base + offset) / 25; /* 120 BPM at 48 kHz = 25 samples per 960-PPQ tick */
+    l->count++;
+    return 1;
+}
+
+static void roll_parity_native_and_midi(void) {
+    struct { int roll_length, rate, hits, end_velocity, timing; } cases[] = {
+        {2, 2, 0, 40, 0}, {2, 1, 0, 127, 0}, {3, 3, 0, 0, 0}, {4, 5, 0, 20, 0},
+        {2, 6, 0, 90, 0}, {0, 4, 3, 0, 0}, {0, 3, 4, 0, 0}, {2, 2, 0, 40, 25}, {1, 4, 0, 10, -20},
+    };
+    for (unsigned c = 0; c < sizeof cases / sizeof cases[0]; ++c) {
+        TickLog l = {0}; TbEngine e; tb_init(&e, tick_capture, &l);
+        e.pattern.swing = 50;
+        TbTrack *tr = &e.pattern.track[0];
+        TbStep *s = &tr->step[1];
+        s->note = 60; s->velocity = 100;
+        if (cases[c].timing) { s->timing = (int8_t)cases[c].timing; s->timing_set = 1; }
+        e.pattern.selected_track = 0; e.pattern.selected_step = 1;
+        if (cases[c].roll_length) tb_set_roll(&e, cases[c].roll_length, cases[c].rate, cases[c].end_velocity);
+        else { s->hits = (uint8_t)cases[c].hits; s->rate = (uint8_t)cases[c].rate; }
+        TbClock clk = {.bpm = 120, .sample_rate = 48000, .frames = 480, .playing = 1, .valid = 1};
+        for (int blk = 0; blk < 120; ++blk) { clk.ppq = blk * 0.02; l.base = (long long)blk * 480; tb_process(&e, &clk); }
+        double dur = tb_division_beats(tr->division);
+        TbRollHit hits[64];
+        int base_v = 100, end_v = cases[c].roll_length && cases[c].end_velocity ? cases[c].end_velocity : base_v;
+        double at = 1 * dur + cases[c].timing * dur / 100.0;
+        int n = tb_step_hits(s, base_v, end_v, tr->default_gate, at, dur, 2 * dur, hits, 64);
+        CHECK(n > 1);
+        int seen = 0;
+        for (int i = 0; i < l.count; ++i) {
+            if (!l.ev[i].on) continue;
+            CHECK(seen < n);
+            CHECK(l.ev[i].note == 60 && l.ev[i].vel == hits[seen].velocity);
+            CHECK(l.ev[i].tick == hits[seen].tick);
+            int off = -1;
+            for (int k = i + 1; k < l.count; ++k) if (!l.ev[k].on && l.ev[k].note == 60) { off = k; break; }
+            CHECK(off > 0 && l.ev[off].tick - l.ev[i].tick == hits[seen].len);
+            ++seen;
+        }
+        CHECK(seen == n);
+    }
+}
+
 int main(void) {
     start_and_offsets();
+    roll_parity_native_and_midi();
     shared_channel_orders_note_off_before_fresh_note_on();
     short_forward_seek_skips_intervening_steps();
     lowest_midi_note();

@@ -120,6 +120,8 @@ struct TbEngine {
     void *ext;
 };
 
+typedef struct { int64_t tick, len; int velocity; } TbRollHit; /* 960 PPQ ticks */
+
 double tb_division_beats(int division);
 const char *tb_division_name(int division);
 double tb_rate_beats(int rate);
@@ -175,5 +177,12 @@ size_t tb_save(const TbEngine *engine, char *out, size_t capacity);
 int tb_load(TbEngine *engine, const char *text);
 void tb_process(TbEngine *engine, const TbClock *clock);
 void tb_stop(TbEngine *engine);
+void tb_plan_hits(TbGroup *group, const TbStep *step, double at, double dur, double next_grid,
+                  int velocity, int roll_end_velocity);
+int tb_group_velocity(const TbGroup *group, int index);
+/* Roll / legacy hits of one step as integer 960 PPQ ticks, identical to what tb_process() emits
+ * (index 0 is the step's own attack). Used by the native clip writer. */
+int tb_step_hits(const TbStep *step, int velocity, int end_velocity, int gate_code, double at,
+                 double dur, double next_grid, TbRollHit *out, int cap);
 
 #endif

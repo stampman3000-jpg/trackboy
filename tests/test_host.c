@@ -1211,6 +1211,29 @@ int main(void) {
         fx->setParameter(fx, param("eu_generate"), 1);
         CHECK(nm_wait_note(&nm, 0, 60, 4) && nm_has_note(&nm, 960, 60));
 
+        /* Native rolls: roll length / rate / end velocity bake the same hits the MIDI engine plays
+         * (1/32 spacing = 120 ticks, linear velocity ramp, default 80% gate of the spacing). */
+        fx->setParameter(fx, param("cell_1"), 1.0f);
+        fx->setParameter(fx, param("rate"), 2.0f / 6.0f);
+        fx->setParameter(fx, param("roll_end_velocity"), 39.0f / 126.0f);
+        fx->setParameter(fx, param("roll_length"), 2.0f / 64.0f);
+        CHECK(nm_wait_note(&nm, 360, 60, 7));
+        CHECK(nm_has_note(&nm, 120, 60) && nm_has_note(&nm, 240, 60) && nm_has_note(&nm, 0, 60));
+        {
+            int vel0 = 0, vel_last = 0; int64_t len0 = 0;
+            pthread_mutex_lock(&nm.mu);
+            for (int i = 0; i < nm.count; ++i) {
+                if (nm.notes[i].note == 60 && nm.notes[i].tick == 0) { vel0 = nm.notes[i].vel; len0 = nm.notes[i].len; }
+                if (nm.notes[i].note == 60 && nm.notes[i].tick == 360) vel_last = nm.notes[i].vel;
+            }
+            pthread_mutex_unlock(&nm.mu);
+            CHECK(vel0 > 0 && vel_last == 40 && len0 == 96);
+        }
+        /* Removing the roll restores the plain step. */
+        fx->setParameter(fx, param("roll_length"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 60, 4));
+        CHECK(!nm_has_note(&nm, 120, 60) && !nm_has_note(&nm, 360, 60));
+
         /* Switch back to P2 -> P2's G3 is still intact! */
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
         CHECK(nm_wait_note(&nm, 0, 67, 1));

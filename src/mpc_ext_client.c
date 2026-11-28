@@ -95,6 +95,7 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
         v.timing = (int8_t)timing_pct;
         v.timing_set = (uint8_t)(tick_off != 0 ? 1 : 0);
         v.tick_off = (int16_t)tick_off;
+        v.len_ticks = (uint16_t)clamp_i((int)(rn->length > 0 ? rn->length : MPC_TICKS_PER_STEP), 1, 65535);
 
         /* Insert sorted ascending by pitch so voice[0] is always the lowest/root note. */
         unsigned pos = cell->count;

@@ -611,7 +611,8 @@ static TbMpcVoice native_make_voice(int step, int note, int vel, int gate, int t
 static void native_voice_to_raw(int step, const TbMpcVoice *v, TbMpcRawNote *rn) {
     int64_t tick = (int64_t)step * 240 + (int64_t)v->tick_off;
     if (tick < 0) tick = 0;
-    int64_t len = (int64_t)lround((double)limit(v->gate ? v->gate : 100, 1, TB_GATE_MAX_PCT) * 240.0 / 100.0);
+    int64_t len = v->len_ticks ? (int64_t)v->len_ticks
+        : (int64_t)lround((double)limit(v->gate ? v->gate : 100, 1, TB_GATE_MAX_PCT) * 240.0 / 100.0);
     if (len < 1) len = 1;
     rn->tick = tick;
     rn->length = len;
@@ -715,7 +716,8 @@ static uint32_t native_lane_to_raw(const TbMpcLane *ml, TbMpcRawNote *out, uint3
     return n;
 }
 
-static void native_commit_lane(Adapter *s, int ti, const TbMpcLane *next_lane, int sync_length) {
+static void native_commit_lane_ex(Adapter *s, int ti, const TbMpcLane *next_lane, int sync_length,
+                                  const TbMpcRawNote *extra, uint32_t extra_count) {
     if (!s->mpc_snap.connected || ti < 0 || ti >= TB_MPC_EXT_MAX_COLS || !next_lane || !next_lane->valid) return;
     uint8_t prev_len = s->mpc_snap.lane[ti].length;
     s->mpc_snap.lane[ti] = *next_lane;
@@ -726,6 +728,7 @@ static void native_commit_lane(Adapter *s, int ti, const TbMpcLane *next_lane, i
     }
     TbMpcRawNote raw[TB_MPC_EXT_MAX_NOTES];
     uint32_t cnt = native_lane_to_raw(&s->mpc_snap.lane[ti], raw, TB_MPC_EXT_MAX_NOTES);
+    for (uint32_t i = 0; i < extra_count && cnt < TB_MPC_EXT_MAX_NOTES; ++i) raw[cnt++] = extra[i];
     int max_len = TB_MPC_EXT_MAX_STEPS;
     if (prev_len > max_len) max_len = prev_len;
     if (next_lane->length > max_len) max_len = next_lane->length;
@@ -737,6 +740,133 @@ static void native_commit_lane(Adapter *s, int ti, const TbMpcLane *next_lane, i
         s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, 0, 1);
     }
     native_capture_slot(s, s->engine.active_slot);
+}
+
+static void native_commit_lane(Adapter *s, int ti, const TbMpcLane *next_lane, int sync_length) {
+    native_commit_lane_ex(s, ti, next_lane, sync_length, NULL, 0);
+}
+
+/* ---- Native rolls -------------------------------------------------------
+ * Rolls and legacy hit-count retriggers are baked into the clip as ordinary notes using the
+ * exact same hit plan as the MIDI engine (tb_step_hits). Every voice of the selected cell rolls.
+ * Roll parameters live in the engine TbStep; the clip itself is the source of truth. */
+static int roll_active(const TbStep *r) { return r->roll_length || r->hits > 1; }
+
+static int native_roll_gate_code(const Adapter *s) {
+    const TbTrack *tr = &s->engine.pattern.track[s->engine.pattern.selected_track];
+    return tr->default_gate ? tr->default_gate : 80;
+}
+
+static int native_roll_plan(const TbStep *r, const TbMpcVoice *v, int step, int gate_code, TbRollHit *out, int cap) {
+    int base = v->velocity ? v->velocity : 100;
+    int end_v = r->roll_length && r->roll_end_velocity ? r->roll_end_velocity : base;
+    double at = ((double)step * 240.0 + v->tick_off) / 960.0;
+    return tb_step_hits(r, base, end_v, gate_code, at, 0.25, (step + 1) * 0.25, out, cap);
+}
+
+static int native_cell_of_tick(int64_t tick) { return (int)((tick + 120) / 240); }
+
+static int native_cell_remove_hit(TbMpcCell *mc, int note, int tick_off) {
+    for (unsigned i = 0; i < mc->count; ++i) {
+        if (mc->voice[i].note != note || mc->voice[i].tick_off != tick_off) continue;
+        for (unsigned k = i; k + 1 < mc->count; ++k) mc->voice[k] = mc->voice[k + 1];
+        mc->count--;
+        mc->voice[mc->count].note = -1;
+        return 1;
+    }
+    return 0;
+}
+
+static int native_cell_add_hit(TbMpcCell *mc, const TbMpcVoice *v) {
+    for (unsigned i = 0; i < mc->count; ++i)
+        if (mc->voice[i].note == v->note && mc->voice[i].tick_off == v->tick_off) return 1; /* already there */
+    if (mc->count >= TB_MPC_EXT_MAX_VOICES) return 0;
+    unsigned pos = mc->count;
+    while (pos > 0 && mc->voice[pos - 1].note > v->note) { mc->voice[pos] = mc->voice[pos - 1]; pos--; }
+    mc->voice[pos] = *v;
+    mc->count++;
+    return 1;
+}
+
+/* Rewrites the selected cell's roll from `oldr` to `newr`. Returns the number of hits that did not
+ * fit the 4-voice cell model (they are still written to the clip, but show as overflow). */
+static int native_bake_roll(Adapter *s, const TbStep *oldr, const TbStep *newr) {
+    int li = native_selected_lane_idx(s);
+    TbMpcLane next;
+    int st = s->engine.pattern.selected_step;
+    if (!roll_active(oldr) && !roll_active(newr)) return 0;
+    if (li < 0 || !native_get_clean_lane(s, li, &next) || st < 0 || st >= TB_MPC_EXT_MAX_STEPS) return 0;
+    TbMpcCell orig = next.step[st];
+    if (orig.count == 0) return 0;
+    int gate_code = native_roll_gate_code(s);
+    int lane_ticks = (next.length ? next.length : 16) * 240;
+    TbRollHit hits[160];
+    for (unsigned vi = 0; vi < orig.count && roll_active(oldr); ++vi) {
+        int n = native_roll_plan(oldr, &orig.voice[vi], st, gate_code, hits, 160);
+        for (int i = 1; i < n; ++i) {
+            int c = native_cell_of_tick(hits[i].tick);
+            if (c >= 0 && c < TB_MPC_EXT_MAX_STEPS)
+                (void)native_cell_remove_hit(&next.step[c], orig.voice[vi].note, (int)(hits[i].tick - (int64_t)c * 240));
+        }
+    }
+    /* A later sounding step ends the roll, exactly as the MIDI engine does. */
+    int64_t cancel = lane_ticks;
+    for (int c = st + 1; c < (next.length ? next.length : 16) && c < TB_MPC_EXT_MAX_STEPS; ++c) {
+        if (next.step[c].count == 0) continue;
+        int64_t first = (int64_t)c * 240 + 119;
+        for (unsigned k = 0; k < next.step[c].count; ++k) {
+            int64_t t0 = (int64_t)c * 240 + next.step[c].voice[k].tick_off;
+            if (t0 < first) first = t0;
+        }
+        cancel = first;
+        break;
+    }
+    TbMpcRawNote extra[64]; uint32_t extra_n = 0; int skipped = 0;
+    TbMpcCell *home = &next.step[st];
+    for (unsigned vi = 0; vi < orig.count; ++vi) {
+        TbMpcVoice base = orig.voice[vi];
+        int n = native_roll_plan(newr, &base, st, gate_code, hits, 160);
+        int idx = -1;
+        for (unsigned k = 0; k < home->count; ++k)
+            if (home->voice[k].note == base.note && home->voice[k].tick_off == base.tick_off) idx = (int)k;
+        if (idx < 0) continue;
+        if (roll_active(newr) && n > 0) {
+            int64_t first_len = hits[0].len;
+            if (cancel > hits[0].tick && hits[0].tick + first_len > cancel) first_len = cancel - hits[0].tick;
+            home->voice[idx].len_ticks = (uint16_t)first_len;
+            home->voice[idx].gate = (uint16_t)limit((int)lround(first_len / 2.4), 1, TB_GATE_MAX_PCT);
+        } else {
+            home->voice[idx].len_ticks = 0;
+            home->voice[idx].gate = (uint16_t)tb_gate_code_to_pct(gate_code);
+        }
+        if (!roll_active(newr)) continue;
+        for (int i = 1; i < n; ++i) {
+            if (hits[i].tick >= cancel || hits[i].tick >= lane_ticks) break;
+            TbMpcVoice nv = base;
+            int c = native_cell_of_tick(hits[i].tick);
+            int64_t len = hits[i].len;
+            if (i + 1 < n && hits[i + 1].tick < cancel) { /* already capped to next hit */ }
+            else if (hits[i].tick + len > cancel) len = cancel - hits[i].tick;
+            if (len < 1) len = 1;
+            nv.velocity = (uint8_t)hits[i].velocity;
+            nv.tick_off = (int16_t)(hits[i].tick - (int64_t)c * 240);
+            nv.timing = (int8_t)limit((int)lround(nv.tick_off * 100.0 / 240.0), -50, 50);
+            nv.timing_set = nv.tick_off != 0;
+            nv.len_ticks = (uint16_t)len;
+            nv.gate = (uint16_t)limit((int)lround(len / 2.4), 1, TB_GATE_MAX_PCT);
+            if (c < 0 || c >= TB_MPC_EXT_MAX_STEPS) continue;
+            if (!native_cell_add_hit(&next.step[c], &nv)) {
+                skipped++;
+                if (extra_n < 64) {
+                    extra[extra_n].tick = hits[i].tick; extra[extra_n].length = len;
+                    extra[extra_n].note = (uint8_t)nv.note; extra[extra_n].vel = nv.velocity; extra[extra_n].prob = nv.prob;
+                    extra_n++;
+                }
+            }
+        }
+    }
+    native_commit_lane_ex(s, li, &next, 0, extra, extra_n);
+    return skipped;
 }
 
 static void native_push_slot(Adapter *s, int slot) {
@@ -1179,15 +1309,19 @@ static void set_param(void *inst, const char *key, const char *val) {
     } else if (!strcmp(key, "roll_length")) {
         v = limit(v, 0, TB_STEPS);
         if (step->roll_length != v) {
+            TbStep before = *step;
             tb_set_roll(e, v, step->rate, step->roll_end_velocity); s->changed |= CHANGED_ALL;
+            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
         }
     } else if (!strcmp(key, "roll_end_velocity")) {
         v = limit(v, 1, 127);
         int current = step->roll_end_velocity ? step->roll_end_velocity :
                       step->velocity ? step->velocity : tr->default_velocity;
         if (v != current) {
+            TbStep before = *step;
             tb_set_roll(e, step->roll_length ? step->roll_length : 1, step->rate, v);
             s->changed |= CHANGED_ALL;
+            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
         }
     } else if (!strcmp(key, "advance_mode")) {
         if (p->advance) s->advance_saved = p->advance;
@@ -1266,7 +1400,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             int pct = tb_gate_code_to_pct(v);
             if (mc->count > 0 && mc->voice[0].gate != (uint16_t)pct) {
                 TbMpcCell next_cell = *mc;
-                for (unsigned i = 0; i < next_cell.count; ++i) next_cell.voice[i].gate = (uint16_t)pct;
+                for (unsigned i = 0; i < next_cell.count; ++i) { next_cell.voice[i].gate = (uint16_t)pct; next_cell.voice[i].len_ticks = 0; }
                 native_commit_cell(s, ml, p->selected_step, &next_cell);
             }
             return;
@@ -1301,10 +1435,18 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
     } else if (!strcmp(key, "hits")) {
         v = limit(v, 0, 8);
-        if (step->hits != v) { tb_checkpoint(e); step->hits = (uint8_t)v; }
+        if (step->hits != v) {
+            TbStep before = *step;
+            tb_checkpoint(e); step->hits = (uint8_t)v;
+            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
+        }
     } else if (!strcmp(key, "rate")) {
         v = limit(v, 0, TB_RATES - 1);
-        if (step->rate != v) { tb_checkpoint(e); step->rate = (uint8_t)v; }
+        if (step->rate != v) {
+            TbStep before = *step;
+            tb_checkpoint(e); step->rate = (uint8_t)v;
+            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
+        }
     } else if (!strcmp(key, "period")) {
         v = limit(v, 0, 16);
         if (step->period != v) {

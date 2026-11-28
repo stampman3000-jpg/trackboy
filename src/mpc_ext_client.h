@@ -52,6 +52,7 @@ typedef struct TbMpcVoice {
     int8_t   timing;     /* -50..+50 percent of a 16th step */
     uint8_t  timing_set; /* 1 if non-zero micro-timing offset */
     int16_t  tick_off;   /* exact signed sub-step offset in ticks (-120..+119) */
+    uint16_t len_ticks;  /* exact note length in 960 PPQ ticks when known (0 = derive from gate) */
 } TbMpcVoice;
 
 typedef struct TbMpcCell {
