@@ -139,7 +139,20 @@ for i in range(1, 5):
         assert page.index(image) < page.index(target)
 qlinks = json.loads((skin / 'Q-Links.json').read_text())['Screen Mode Q-Links']['map']
 grid_links = next(item['Q-Links'] for item in qlinks if item['Tab'] == 1)
-assert {params[k] for k in ('pitch', 'velocity', 'gate', 'timing', 'advance_by')} <= set(grid_links.values())
+# 4x4 Q-Link layout. Columns, left to right: step note values | step roll + cycle | track setup |
+# Euclid generation. Each column is listed top to bottom; the skin numbers Q-Links with the top
+# row as Q13-Q16 and the bottom row as Q1-Q4.
+QLINK_COLUMNS = [
+    ['pitch', 'velocity', 'gate', 'timing'],
+    ['roll_length', 'rate', 'roll_end_velocity', 'period'],
+    ['length', 'division', 'scale', 'root'],
+    ['eu_pulses', 'eu_rotate', 'eu_note', 'eu_velocity'],
+]
+expected = {}
+for col, keys in enumerate(QLINK_COLUMNS):
+    for row, key in enumerate(keys):
+        expected[f'Q-Link {13 + col - 4 * row}'] = params[key]
+assert grid_links == expected, grid_links
 assert [t['tabName'] for t in tui['pageData']['tabs']] == ['GRID']
 
 # Two components can overlap only if their gates are mutually exclusive.

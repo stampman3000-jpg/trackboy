@@ -270,8 +270,12 @@ def grid_tab():
         'stepper cx=1194 cy=652 w=132 h=36 label="" key=pattern tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
     ])
     grid_popups()
-    keys = ["pitch", "velocity", "gate", "timing", "length", "division", "channel", "destination",
-            "eu_pulses", "eu_rotate", "eu_note", "eu_velocity", "scale", "root", "swing", "advance_by"]
+    # Q-Link columns (4 keys each, top to bottom): step note values | step roll + cycle | track setup | Euclid.
+    # channel, destination, swing and advance_by stay on their on-screen steppers.
+    keys = ["pitch", "velocity", "gate", "timing",
+            "roll_length", "rate", "roll_end_velocity", "period",
+            "length", "division", "scale", "root",
+            "eu_pulses", "eu_rotate", "eu_note", "eu_velocity"]
     layout.append('qlinks "GRID" = ' + ",".join(keys))
 
 
