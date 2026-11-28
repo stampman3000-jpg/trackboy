@@ -5,7 +5,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.0.1}"
 OUT_DIR="${OUT_DIR:-$root/dist}"
 BRIDGE_DIR="${MPC_CLIP_BRIDGE:-$HOME/projects/mpc-clip-bridge}"
 
