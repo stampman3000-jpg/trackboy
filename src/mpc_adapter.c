@@ -812,41 +812,39 @@ static int native_cell_add_hit(TbMpcCell *mc, const TbMpcVoice *v) {
     return 1;
 }
 
-/* Rewrites the selected cell's roll from `oldr` to `newr`. Returns the number of hits that did not
- * fit the 4-voice cell model (they are still written to the clip, but show as overflow). */
-static int native_bake_roll(Adapter *s, const TbStep *oldr, const TbStep *newr) {
-    int li = native_selected_lane_idx(s);
-    TbMpcLane next;
-    int st = s->engine.pattern.selected_step;
-    if (!roll_active(oldr) && !roll_active(newr)) return 0;
-    if (li < 0 || !native_get_clean_lane(s, li, &next) || st < 0 || st >= TB_MPC_EXT_MAX_STEPS) return 0;
-    TbMpcCell orig = next.step[st];
-    if (orig.count == 0) return 0;
+/* Rewrites step `st` in the caller-owned lane from `oldr` to `newr`. Does not commit.
+ * Returns the overflow count, or -1 when the lane was left untouched. */
+static int native_bake_roll(Adapter *s, TbMpcLane *next, int st, const TbStep *oldr, const TbStep *newr,
+                            TbMpcRawNote *extra, uint32_t *extra_n, uint32_t extra_cap) {
+    if (!roll_active(oldr) && !roll_active(newr)) return -1;
+    if (!next || st < 0 || st >= TB_MPC_EXT_MAX_STEPS) return -1;
+    TbMpcCell orig = next->step[st];
+    if (orig.count == 0) return -1;
     int gate_code = native_roll_gate_code(s);
-    int lane_ticks = (next.length ? next.length : 16) * 240;
+    int lane_ticks = (next->length ? next->length : 16) * 240;
     TbRollHit hits[160];
     for (unsigned vi = 0; vi < orig.count && roll_active(oldr); ++vi) {
         int n = native_roll_plan(oldr, &orig.voice[vi], st, gate_code, hits, 160);
         for (int i = 1; i < n; ++i) {
             int c = native_cell_of_tick(hits[i].tick);
             if (c >= 0 && c < TB_MPC_EXT_MAX_STEPS)
-                (void)native_cell_remove_hit(&next.step[c], orig.voice[vi].note, (int)(hits[i].tick - (int64_t)c * 240));
+                (void)native_cell_remove_hit(&next->step[c], orig.voice[vi].note, (int)(hits[i].tick - (int64_t)c * 240));
         }
     }
     /* A later sounding step ends the roll, exactly as the MIDI engine does. */
     int64_t cancel = lane_ticks;
-    for (int c = st + 1; c < (next.length ? next.length : 16) && c < TB_MPC_EXT_MAX_STEPS; ++c) {
-        if (next.step[c].count == 0) continue;
+    for (int c = st + 1; c < (next->length ? next->length : 16) && c < TB_MPC_EXT_MAX_STEPS; ++c) {
+        if (next->step[c].count == 0) continue;
         int64_t first = (int64_t)c * 240 + 119;
-        for (unsigned k = 0; k < next.step[c].count; ++k) {
-            int64_t t0 = (int64_t)c * 240 + next.step[c].voice[k].tick_off;
+        for (unsigned k = 0; k < next->step[c].count; ++k) {
+            int64_t t0 = (int64_t)c * 240 + next->step[c].voice[k].tick_off;
             if (t0 < first) first = t0;
         }
         cancel = first;
         break;
     }
-    TbMpcRawNote extra[64]; uint32_t extra_n = 0; int skipped = 0;
-    TbMpcCell *home = &next.step[st];
+    int skipped = 0;
+    TbMpcCell *home = &next->step[st];
     for (unsigned vi = 0; vi < orig.count; ++vi) {
         TbMpcVoice base = orig.voice[vi];
         int n = native_roll_plan(newr, &base, st, gate_code, hits, 160);
@@ -879,16 +877,28 @@ static int native_bake_roll(Adapter *s, const TbStep *oldr, const TbStep *newr) 
             nv.len_ticks = (uint16_t)len;
             nv.gate = (uint16_t)limit((int)lround(len / 2.4), 1, TB_GATE_MAX_PCT);
             if (c < 0 || c >= TB_MPC_EXT_MAX_STEPS) continue;
-            if (!native_cell_add_hit(&next.step[c], &nv)) {
+            if (!native_cell_add_hit(&next->step[c], &nv)) {
                 skipped++;
-                if (extra_n < 64) {
-                    extra[extra_n].tick = hits[i].tick; extra[extra_n].length = len;
-                    extra[extra_n].note = (uint8_t)nv.note; extra[extra_n].vel = nv.velocity; extra[extra_n].prob = nv.prob;
-                    extra_n++;
+                if (extra && extra_n && *extra_n < extra_cap) {
+                    extra[*extra_n].tick = hits[i].tick; extra[*extra_n].length = len;
+                    extra[*extra_n].note = (uint8_t)nv.note; extra[*extra_n].vel = nv.velocity; extra[*extra_n].prob = nv.prob;
+                    (*extra_n)++;
                 }
             }
         }
     }
+    return skipped;
+}
+
+static int native_bake_roll_commit(Adapter *s, const TbStep *oldr, const TbStep *newr) {
+    int li = native_selected_lane_idx(s);
+    TbMpcLane next;
+    int st = s->engine.pattern.selected_step;
+    TbMpcRawNote extra[64];
+    uint32_t extra_n = 0;
+    if (li < 0 || !native_get_clean_lane(s, li, &next)) return 0;
+    int skipped = native_bake_roll(s, &next, st, oldr, newr, extra, &extra_n, 64);
+    if (skipped < 0) return 0;
     native_commit_lane_ex(s, li, &next, 0, extra, extra_n);
     return skipped;
 }
@@ -1220,6 +1230,310 @@ static void select_cell(Adapter *s, int track, int row) {
     s->selection_age = 0; s->changed |= CHANGED_ALL;
 }
 
+static int span_on(const Adapter *s, uint64_t *mask) {
+    *mask = adapter_selected_mask(s);
+    return (*mask & (*mask - 1)) != 0;
+}
+
+static int mask_bit(uint64_t mask, int st) {
+    return st >= 0 && st < TB_STEPS && (mask & (UINT64_C(1) << st)) != 0;
+}
+
+static int roll_edit_step(TbStep *ss, int which, int v, int default_velocity) {
+    int length = ss->roll_length, rate = ss->rate, end = ss->roll_end_velocity;
+    if (which == 1) {
+        rate = limit(v, 0, TB_RATES - 1);
+        if (ss->rate == rate) return 0;
+        ss->rate = (uint8_t)rate;
+        return 1;
+    }
+    if (which == 2) {
+        v = limit(v, 1, 127);
+        int current = end ? end : ss->velocity ? ss->velocity : default_velocity;
+        if (v == current) return 0;
+        length = length ? length : 1;
+        end = v;
+        rate = length ? rate : 0;
+    } else {
+        length = limit(v, 0, TB_STEPS);
+        rate = length ? ss->rate : 0;
+        end = length ? ss->roll_end_velocity : 0;
+    }
+    if (ss->roll_length == length && ss->rate == rate && ss->roll_end_velocity == end && !ss->hits) return 0;
+    ss->roll_length = (uint8_t)length;
+    ss->rate = (uint8_t)rate;
+    ss->roll_end_velocity = (uint8_t)end;
+    ss->hits = 0;
+    return 1;
+}
+
+static int apply_span_roll(Adapter *s, int which, int v) {
+    uint64_t mask;
+    if (!span_on(s, &mask)) return 0;
+    TbEngine *e = &s->engine;
+    TbTrack *tr = &e->pattern.track[e->pattern.selected_track];
+    int native = s->mpc_snap.connected != 0;
+    int li = -1;
+    TbMpcLane next;
+    if (native) {
+        li = native_selected_lane_idx(s);
+        if (li < 0 || !native_get_clean_lane(s, li, &next)) return 1;
+    }
+    int any = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        if (!mask_bit(mask, st)) continue;
+        if (native && next.step[st].count == 0) continue;
+        TbStep tmp = tr->step[st];
+        if (roll_edit_step(&tmp, which, v, tr->default_velocity)) any = 1;
+    }
+    if (!any) return 1;
+    {
+        const TbStep *cursor = &tr->step[e->pattern.selected_step];
+        if (which == 1) {
+            if (cursor->rate == limit(v, 0, TB_RATES - 1)) return 1;
+        } else if (which == 2) {
+            int shown = cursor->roll_end_velocity ? cursor->roll_end_velocity :
+                cursor->velocity ? cursor->velocity : tr->default_velocity;
+            if (limit(v, 1, 127) == shown) return 1;
+        } else if (cursor->roll_length == limit(v, 0, TB_STEPS)) return 1;
+    }
+    tb_checkpoint(e);
+    TbMpcRawNote extra[64];
+    uint32_t extra_n = 0;
+    int baked = 0;
+    for (int st = TB_STEPS - 1; st >= 0; --st) {
+        if (!mask_bit(mask, st)) continue;
+        if (native && next.step[st].count == 0) continue;
+        TbStep before = tr->step[st];
+        if (!roll_edit_step(&tr->step[st], which, v, tr->default_velocity)) continue;
+        if (!native) continue;
+        int skipped = native_bake_roll(s, &next, st, &before, &tr->step[st], extra, &extra_n, 64);
+        if (skipped >= 0) baked = 1;
+    }
+    if (baked) native_commit_lane_ex(s, li, &next, 0, extra, extra_n);
+    s->changed |= CHANGED_ALL;
+    return 1;
+}
+
+static int apply_span_pitch(Adapter *s, int v) {
+    uint64_t mask;
+    if (!span_on(s, &mask)) return 0;
+    TbEngine *e = &s->engine;
+    TbPattern *p = &e->pattern;
+    TbTrack *tr = &p->track[p->selected_track];
+    v = limit(v, 0, 127);
+    /* A cursor move makes the readout change; the host may write that value back.
+     * That echo matches the step already under the cursor, so it must not stamp the range. */
+    if (s->mpc_snap.connected) {
+        int li = native_selected_lane_idx(s);
+        TbMpcLane next;
+        if (li < 0 || !native_get_clean_lane(s, li, &next)) return 1;
+        TbMpcCell *cur_cell = &next.step[p->selected_step];
+        int cur = cur_cell->count > 0 ? cur_cell->voice[0].note : 60;
+        if (v == cur) return 1;
+        v = tb_pattern_scale_pitch(p, p->selected_track, v, (v > cur) - (v < cur));
+        if (v == cur) return 1;
+        int delta = v - cur, changed = 0;
+        for (int st = 0; st < TB_STEPS; ++st) {
+            if (!mask_bit(mask, st)) continue;
+            TbMpcCell *mc = &next.step[st];
+            if (mc->count == 0) continue;
+            for (unsigned i = 0; i < mc->count; ++i) {
+                int np = limit(mc->voice[i].note + delta, 0, 127);
+                if (np == mc->voice[i].note) continue;
+                mc->voice[i].note = (int16_t)np;
+                changed = 1;
+            }
+        }
+        if (changed) native_commit_lane(s, li, &next, 0);
+        return 1;
+    }
+    TbStep *step = &tr->step[p->selected_step];
+    int current = step->note >= 0 ? tb_pattern_step_pitch(p, p->selected_track, step) : 60;
+    if (v == current) return 1;
+    v = tb_pattern_scale_pitch(p, p->selected_track, v, (v > current) - (v < current));
+    int delta = v - current;
+    if (!delta) return 1;
+    int marked = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        if (!mask_bit(mask, st)) continue;
+        TbStep *ss = &tr->step[st];
+        if (ss->note < 0) continue;
+        int pitched = tb_pattern_step_pitch(p, p->selected_track, ss);
+        int target = limit(pitched + delta, 0, 127);
+        if (target == pitched) continue;
+        if (!marked) { tb_checkpoint(e); marked = 1; }
+        ss->note = (int16_t)target;
+        ss->key_anchor = p->global_key ? (uint8_t)(p->global_root + 1) : 0;
+    }
+    if (marked) s->changed |= CHANGED_ALL;
+    return 1;
+}
+
+static int apply_span_velocity(Adapter *s, int v) {
+    uint64_t mask;
+    if (!span_on(s, &mask)) return 0;
+    TbEngine *e = &s->engine;
+    TbTrack *tr = &e->pattern.track[e->pattern.selected_track];
+    v = limit(v, 1, 127);
+    if (s->mpc_snap.connected) {
+        int li = native_selected_lane_idx(s);
+        TbMpcLane next;
+        if (li < 0 || !native_get_clean_lane(s, li, &next)) return 1;
+        {
+            const TbMpcCell *cur = &next.step[e->pattern.selected_step];
+            int shown = cur->count > 0 ? cur->voice[0].velocity : 100;
+            if (v == shown) return 1;
+        }
+        int changed = 0;
+        for (int st = 0; st < TB_STEPS; ++st) {
+            if (!mask_bit(mask, st)) continue;
+            TbMpcCell *mc = &next.step[st];
+            if (mc->count == 0) continue;
+            for (unsigned i = 0; i < mc->count; ++i) {
+                if (mc->voice[i].velocity == (uint8_t)v) continue;
+                mc->voice[i].velocity = (uint8_t)v;
+                changed = 1;
+            }
+        }
+        if (changed) native_commit_lane(s, li, &next, 0);
+        return 1;
+    }
+    {
+        const TbStep *cursor = &tr->step[e->pattern.selected_step];
+        int shown = cursor->velocity ? cursor->velocity : tr->default_velocity;
+        if (v == shown) return 1;
+    }
+    int marked = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        if (!mask_bit(mask, st)) continue;
+        TbStep *ss = &tr->step[st];
+        if (!((ss->velocity || v != tr->default_velocity) && ss->velocity != v)) continue;
+        if (!marked) { tb_checkpoint(e); marked = 1; }
+        ss->velocity = (uint8_t)v;
+    }
+    if (marked) s->changed |= CHANGED_ALL;
+    return 1;
+}
+
+static int apply_span_gate(Adapter *s, int v) {
+    uint64_t mask;
+    if (!span_on(s, &mask)) return 0;
+    TbEngine *e = &s->engine;
+    TbTrack *tr = &e->pattern.track[e->pattern.selected_track];
+    v = limit(v, 1, TB_GATE_MAX_CODE);
+    if (s->mpc_snap.connected) {
+        int li = native_selected_lane_idx(s);
+        TbMpcLane next;
+        if (li < 0 || !native_get_clean_lane(s, li, &next)) return 1;
+        {
+            const TbMpcCell *cur = &next.step[e->pattern.selected_step];
+            int shown = cur->count > 0 ? tb_gate_pct_to_code(cur->voice[0].gate) : 100;
+            if (v == shown) return 1;
+        }
+        int pct = tb_gate_code_to_pct(v), changed = 0;
+        for (int st = 0; st < TB_STEPS; ++st) {
+            if (!mask_bit(mask, st)) continue;
+            TbMpcCell *mc = &next.step[st];
+            if (mc->count == 0) continue;
+            for (unsigned i = 0; i < mc->count; ++i) {
+                if (mc->voice[i].gate == (uint16_t)pct && mc->voice[i].len_ticks == 0) continue;
+                mc->voice[i].gate = (uint16_t)pct;
+                mc->voice[i].len_ticks = 0;
+                changed = 1;
+            }
+        }
+        if (changed) native_commit_lane(s, li, &next, 0);
+        return 1;
+    }
+    {
+        const TbStep *cursor = &tr->step[e->pattern.selected_step];
+        int shown = cursor->gate ? cursor->gate : tr->default_gate;
+        if (v == shown) return 1;
+    }
+    int marked = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        if (!mask_bit(mask, st)) continue;
+        TbStep *ss = &tr->step[st];
+        if (!((ss->gate || v != tr->default_gate) && ss->gate != v)) continue;
+        if (!marked) { tb_checkpoint(e); marked = 1; }
+        ss->gate = (uint8_t)v;
+    }
+    if (marked) s->changed |= CHANGED_ALL;
+    return 1;
+}
+
+static int apply_span_timing(Adapter *s, int v) {
+    uint64_t mask;
+    if (!span_on(s, &mask)) return 0;
+    TbEngine *e = &s->engine;
+    TbTrack *tr = &e->pattern.track[e->pattern.selected_track];
+    v = limit(v, -50, 50);
+    if (s->mpc_snap.connected) {
+        int li = native_selected_lane_idx(s);
+        TbMpcLane next;
+        if (li < 0 || !native_get_clean_lane(s, li, &next)) return 1;
+        {
+            const TbMpcCell *cur = &next.step[e->pattern.selected_step];
+            int shown = cur->count > 0 ? cur->voice[0].timing : 0;
+            if (v == shown) return 1;
+        }
+        int changed = 0;
+        for (int st = 0; st < TB_STEPS; ++st) {
+            if (!mask_bit(mask, st)) continue;
+            TbMpcCell *mc = &next.step[st];
+            if (mc->count == 0 || mc->voice[0].timing == v) continue;
+            TbMpcCell rebuilt = *mc;
+            for (unsigned i = 0; i < mc->count; ++i) {
+                const TbMpcVoice *ov = &mc->voice[i];
+                rebuilt.voice[i] = native_make_voice(st, ov->note, ov->velocity, ov->gate ? ov->gate : 100, v, ov->prob);
+            }
+            *mc = rebuilt;
+            changed = 1;
+        }
+        if (changed) native_commit_lane(s, li, &next, 0);
+        return 1;
+    }
+    {
+        const TbStep *cursor = &tr->step[e->pattern.selected_step];
+        int shown = cursor->timing_set ? cursor->timing : 0;
+        if (v == shown) return 1;
+    }
+    int marked = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        if (!mask_bit(mask, st)) continue;
+        TbStep *ss = &tr->step[st];
+        if (!((ss->timing_set || v != 0) && (!ss->timing_set || ss->timing != v))) continue;
+        if (!marked) { tb_checkpoint(e); marked = 1; }
+        ss->timing = (int8_t)v;
+        ss->timing_set = 1;
+    }
+    if (marked) s->changed |= CHANGED_ALL;
+    return 1;
+}
+
+static int apply_span_period(Adapter *s, int v) {
+    uint64_t mask;
+    if (!span_on(s, &mask)) return 0;
+    TbEngine *e = &s->engine;
+    TbTrack *tr = &e->pattern.track[e->pattern.selected_track];
+    v = limit(v, 0, 16);
+    if (tr->step[e->pattern.selected_step].period == v) return 1;
+    int marked = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        if (!mask_bit(mask, st)) continue;
+        TbStep *ss = &tr->step[st];
+        int offset = v ? 1 : 0;
+        if (ss->period == v && ss->cycles == 0 && ss->offset == offset) continue;
+        if (!marked) { tb_checkpoint(e); marked = 1; }
+        ss->period = (uint8_t)v;
+        ss->cycles = 0;
+        ss->offset = (uint8_t)offset;
+    }
+    if (marked) s->changed |= CHANGED_ALL;
+    return 1;
+}
+
 static void set_param(void *inst, const char *key, const char *val) {
     Adapter *s = inst;
     if (!s || !key || !val) return;
@@ -1342,20 +1656,22 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
     } else if (!strcmp(key, "roll_length")) {
         v = limit(v, 0, TB_STEPS);
+        if (apply_span_roll(s, 0, v)) return;
         if (step->roll_length != v) {
             TbStep before = *step;
             tb_set_roll(e, v, step->rate, step->roll_end_velocity); s->changed |= CHANGED_ALL;
-            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
+            if (s->mpc_snap.connected) (void)native_bake_roll_commit(s, &before, step);
         }
     } else if (!strcmp(key, "roll_end_velocity")) {
         v = limit(v, 1, 127);
+        if (apply_span_roll(s, 2, v)) return;
         int current = step->roll_end_velocity ? step->roll_end_velocity :
                       step->velocity ? step->velocity : tr->default_velocity;
         if (v != current) {
             TbStep before = *step;
             tb_set_roll(e, step->roll_length ? step->roll_length : 1, step->rate, v);
             s->changed |= CHANGED_ALL;
-            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
+            if (s->mpc_snap.connected) (void)native_bake_roll_commit(s, &before, step);
         }
     } else if (!strcmp(key, "advance_mode")) {
         if (p->advance) s->advance_saved = p->advance;
@@ -1368,6 +1684,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
     } else if (!strcmp(key, "pitch")) {
         v = limit(v, 0, 127);
+        if (apply_span_pitch(s, v)) return;
         if (s->mpc_snap.connected) {
             TbMpcLane *ml = native_selected_lane(s);
             if (!ml) return;
@@ -1402,6 +1719,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
     } else if (!strcmp(key, "velocity")) {
         v = limit(v, 1, 127);
+        if (apply_span_velocity(s, v)) return;
         if (s->mpc_snap.connected) {
             TbMpcLane *ml = native_selected_lane(s);
             if (!ml) return;
@@ -1427,6 +1745,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         if (tr->velocity_fixed != v) { tb_checkpoint(e); tr->velocity_fixed = (uint8_t)v; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "gate")) {
         v = limit(v, 1, TB_GATE_MAX_CODE);
+        if (apply_span_gate(s, v)) return;
         if (s->mpc_snap.connected) {
             TbMpcLane *ml = native_selected_lane(s);
             if (!ml) return;
@@ -1449,6 +1768,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
     } else if (!strcmp(key, "timing")) {
         v = limit(v, -50, 50);
+        if (apply_span_timing(s, v)) return;
         if (s->mpc_snap.connected) {
             TbMpcLane *ml = native_selected_lane(s);
             if (!ml) return;
@@ -1472,17 +1792,19 @@ static void set_param(void *inst, const char *key, const char *val) {
         if (step->hits != v) {
             TbStep before = *step;
             tb_checkpoint(e); step->hits = (uint8_t)v;
-            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
+            if (s->mpc_snap.connected) (void)native_bake_roll_commit(s, &before, step);
         }
     } else if (!strcmp(key, "rate")) {
         v = limit(v, 0, TB_RATES - 1);
+        if (apply_span_roll(s, 1, v)) return;
         if (step->rate != v) {
             TbStep before = *step;
             tb_checkpoint(e); step->rate = (uint8_t)v;
-            if (s->mpc_snap.connected) (void)native_bake_roll(s, &before, step);
+            if (s->mpc_snap.connected) (void)native_bake_roll_commit(s, &before, step);
         }
     } else if (!strcmp(key, "period")) {
         v = limit(v, 0, 16);
+        if (apply_span_period(s, v)) return;
         if (step->period != v) {
             tb_checkpoint(e); step->period = (uint8_t)v; step->cycles = 0;
             if (!v) step->offset = 0;
@@ -1578,8 +1900,10 @@ static void set_param(void *inst, const char *key, const char *val) {
                 int target_page = limit(v, 0, max_page);
                 int target_col = target_page * TB_TRACKS + (s->native_sel_col % TB_TRACKS);
                 if (target_col >= (int)s->visible_count) target_col = (int)s->visible_count - 1;
-                adapter_clear_range(s);
-                native_select_visible_col(s, target_col, 1);
+                if (target_col != s->native_sel_col) {
+                    adapter_clear_range(s);
+                    native_select_visible_col(s, target_col, 1);
+                }
             } else {
                 s->changed |= CHANGED_ALL;
             }
@@ -1598,8 +1922,10 @@ static void set_param(void *inst, const char *key, const char *val) {
             if (s->visible_count > 0) {
                 int target = s->col_scroll + limit(v, 1, TB_TRACKS) - 1;
                 if (target >= (int)s->visible_count) target = (int)s->visible_count - 1;
-                adapter_clear_range(s);
-                native_select_visible_col(s, target, 1);
+                if (target != s->native_sel_col) {
+                    adapter_clear_range(s);
+                    native_select_visible_col(s, target, 1);
+                }
             }
             return;
         }

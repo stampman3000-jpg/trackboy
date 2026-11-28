@@ -281,6 +281,22 @@ static int nm_has_note(NativeMock *m, int64_t tick, int note) {
     return found;
 }
 
+static uint32_t nm_rev(NativeMock *m) {
+    pthread_mutex_lock(&m->mu);
+    uint32_t rev = m->rev;
+    pthread_mutex_unlock(&m->mu);
+    return rev;
+}
+
+static int nm_wait_rev(NativeMock *m, uint32_t rev) {
+    for (int i = 0; i < 100; ++i) {
+        if (nm_rev(m) == rev) return 1;
+        struct timespec ts = { 0, 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    return 0;
+}
+
 static int nm_wait_note(NativeMock *m, int64_t tick, int note, int expected_count) {
     for (int i = 0; i < 100; ++i) {
         pthread_mutex_lock(&m->mu);
@@ -1124,6 +1140,87 @@ int main(void) {
     display(fx, "cell_9", text); CHECK(strstr(text, "C3"));
     fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
+    /* Shift-wheel over rows 1-4 applies the bottom-row edits to every selected step.
+     * One undo puts the whole velocity edit back, and a plain wheel clears the range. */
+    fx = VSTPluginMain(master); CHECK(fx);
+    time_info.flags &= ~(1 << 1);
+    fx->setParameter(fx, param("advance"), 0);
+    {
+        static const int notes[] = {60, 62, 64, 67};
+        static const int vels[] = {80, 90, 100, 110};
+        static const char *cells[] = {"cell_1", "cell_9", "cell_17", "cell_25"};
+        static const char *wides[] = {"wide_1", "wide_5", "wide_9", "wide_13"};
+        for (int i = 0; i < 4; ++i) {
+            fx->setParameter(fx, param(cells[i]), 1);
+            input(fx, 0x90, (uint8_t)notes[i], (uint8_t)vels[i]);
+        }
+        fx->setParameter(fx, param("cell_1"), 1);
+        wheel(fx, 1, 1); wheel(fx, 1, 1); wheel(fx, 1, 1);
+        for (int i = 0; i < 40; ++i) process(fx);
+        display(fx, "selected", text); CHECK(!strcmp(text, "T1  ROWS 01-04"));
+        CHECK(fx->getParameter(fx, param("cell_1")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_9")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_17")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_25")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_33")) == 0);
+        fx->setParameter(fx, param("velocity"), 1);
+        for (int i = 0; i < 4; ++i) {
+            display(fx, cells[i], text); CHECK(strstr(text, "127"));
+        }
+        display(fx, "selected", text); CHECK(!strcmp(text, "T1  ROWS 01-04"));
+        fx->setParameter(fx, param("undo"), 1);
+        for (int i = 0; i < 20; ++i) process(fx);
+        display(fx, cells[0], text); CHECK(strstr(text, "080"));
+        display(fx, cells[1], text); CHECK(strstr(text, "090"));
+        display(fx, cells[2], text); CHECK(strstr(text, "100"));
+        display(fx, cells[3], text); CHECK(strstr(text, "110"));
+        display(fx, "selected", text); CHECK(!strcmp(text, "T1  ROW 04"));
+        CHECK(fx->getParameter(fx, param("cell_25")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_1")) == 0);
+        fx->setParameter(fx, param("cell_1"), 1);
+        wheel(fx, 1, 1); wheel(fx, 1, 1); wheel(fx, 1, 1);
+        for (int i = 0; i < 40; ++i) process(fx);
+        fx->setParameter(fx, param("gate"), 1);
+        for (int i = 0; i < 4; ++i) {
+            display(fx, wides[i], text); CHECK(strstr(text, "G32s"));
+        }
+        fx->setParameter(fx, param("timing"), 0.75f);
+        for (int i = 0; i < 4; ++i) {
+            display(fx, cells[i], text); CHECK(strstr(text, "+"));
+        }
+        fx->setParameter(fx, param("pitch"), 72.0f / 127.0f);
+        display(fx, "pitch", text); CHECK(!strcmp(text, "C4"));
+        display(fx, cells[0], text); CHECK(strstr(text, "F3"));
+        display(fx, cells[1], text); CHECK(strstr(text, "G3"));
+        display(fx, cells[2], text); CHECK(strstr(text, "A3"));
+        display(fx, cells[3], text); CHECK(strstr(text, "C4"));
+        fx->setParameter(fx, param("roll_length"), 2.0f / 64.0f);
+        display(fx, "roll_length", text); CHECK(!strcmp(text, "2 steps"));
+        for (int i = 0; i < 4; ++i) {
+            display(fx, cells[i], text); CHECK(strstr(text, "R"));
+        }
+        fx->setParameter(fx, param("period"), 0.25f);
+        display(fx, "period", text); CHECK(!strcmp(text, "4 cycles"));
+        display(fx, "selected", text); CHECK(!strcmp(text, "T1  ROWS 01-04"));
+        CHECK(fx->getParameter(fx, param("cell_1")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_25")) == 1);
+        wheel(fx, 1, 0);
+        for (int i = 0; i < 40; ++i) process(fx);
+        display(fx, "selected", text); CHECK(!strcmp(text, "T1  ROW 05"));
+        CHECK(fx->getParameter(fx, param("cell_33")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_1")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_9")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_17")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_25")) == 0);
+        for (int i = 0; i < 4; ++i) {
+            fx->setParameter(fx, param(cells[i]), 1);
+            display(fx, "period", text); CHECK(!strcmp(text, "4 cycles"));
+            display(fx, "roll_length", text); CHECK(!strcmp(text, "2 steps"));
+            display(fx, "timing", text); CHECK(!strcmp(text, "+25%"));
+        }
+    }
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+
     /* Native MPC bridge mode: per-track transpose, Euclid, and live Row 0 pattern bank. */
     {
         NativeMock nm;
@@ -1397,6 +1494,113 @@ int main(void) {
         unsetenv("TB_MPC_EXT_SOCK");
         pthread_mutex_destroy(&nm.mu);
     }
+    /* Native Shift-wheel range: one clip write per bottom-row edit, and one undo
+     * restores the cycle period on every selected step. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1;
+        nm.len_ticks = 3840;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 60, 80, 100 };
+        nm.notes[1] = (MockMpcNote){ 240, 240, 62, 90, 100 };
+        nm.notes[2] = (MockMpcNote){ 480, 240, 64, 100, 100 };
+        nm.notes[3] = (MockMpcNote){ 720, 240, 67, 110, 100 };
+        nm.count = 4;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_span_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un span_sa; memset(&span_sa, 0, sizeof span_sa);
+        span_sa.sun_family = AF_UNIX;
+        snprintf(span_sa.sun_path, sizeof span_sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&span_sa, sizeof span_sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval span_tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &span_tv, sizeof span_tv);
+        pthread_t span_th; CHECK(pthread_create(&span_th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+        fx = VSTPluginMain(master); CHECK(fx);
+        time_info.flags &= ~(1 << 1);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        display(fx, "cell_1", text); CHECK(strstr(text, "C3"));
+        display(fx, "cell_25", text); CHECK(strstr(text, "G3"));
+        fx->setParameter(fx, param("cell_1"), 1);
+        wheel(fx, 1, 1); wheel(fx, 1, 1); wheel(fx, 1, 1);
+        for (int i = 0; i < 40; ++i) process(fx);
+        display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROWS 01-04"));
+        uint32_t rev = nm_rev(&nm);
+        fx->setParameter(fx, param("velocity"), 1);
+        CHECK(nm_wait_rev(&nm, rev + 1));
+        CHECK(nm_rev(&nm) == rev + 1);
+        pthread_mutex_lock(&nm.mu);
+        for (int i = 0; i < nm.count; ++i) CHECK(nm.notes[i].vel == 127);
+        pthread_mutex_unlock(&nm.mu);
+        display(fx, "cell_1", text); CHECK(strstr(text, "127"));
+        display(fx, "cell_25", text); CHECK(strstr(text, "127"));
+        rev = nm_rev(&nm);
+        fx->setParameter(fx, param("gate"), 1);
+        CHECK(nm_wait_rev(&nm, rev + 1));
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.count == 4);
+        for (int i = 0; i < nm.count; ++i) CHECK(nm.notes[i].len == 7680);
+        pthread_mutex_unlock(&nm.mu);
+        rev = nm_rev(&nm);
+        fx->setParameter(fx, param("timing"), 0.75f);
+        CHECK(nm_wait_rev(&nm, rev + 1));
+        CHECK(nm_has_note(&nm, 60, 60) && nm_has_note(&nm, 300, 62) &&
+              nm_has_note(&nm, 540, 64) && nm_has_note(&nm, 780, 67));
+        rev = nm_rev(&nm);
+        fx->setParameter(fx, param("pitch"), 72.0f / 127.0f);
+        CHECK(nm_wait_rev(&nm, rev + 1));
+        display(fx, "pitch", text); CHECK(!strcmp(text, "C4"));
+        CHECK(nm_has_note(&nm, 60, 65) && nm_has_note(&nm, 300, 67) &&
+              nm_has_note(&nm, 540, 69) && nm_has_note(&nm, 780, 72));
+        pthread_mutex_lock(&nm.mu); CHECK(nm.count == 4); pthread_mutex_unlock(&nm.mu);
+        display(fx, "cell_1", text); CHECK(strstr(text, "F3"));
+        display(fx, "cell_25", text); CHECK(strstr(text, "C4"));
+        rev = nm_rev(&nm);
+        fx->setParameter(fx, param("roll_length"), 2.0f / 64.0f);
+        CHECK(nm_wait_rev(&nm, rev + 1));
+        CHECK(nm_rev(&nm) == rev + 1);
+        display(fx, "roll_length", text); CHECK(!strcmp(text, "2 steps"));
+        rev = nm_rev(&nm);
+        fx->setParameter(fx, param("period"), 0.25f);
+        display(fx, "period", text); CHECK(!strcmp(text, "4 cycles"));
+        display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROWS 01-04"));
+        {
+            struct timespec pause = { 0, 150000000L };
+            nanosleep(&pause, NULL);
+        }
+        CHECK(nm_rev(&nm) == rev);
+        fx->setParameter(fx, param("undo"), 1);
+        display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROW 04"));
+        {
+            static const char *cells[] = {"cell_1", "cell_9", "cell_17", "cell_25"};
+            for (int i = 0; i < 4; ++i) {
+                fx->setParameter(fx, param(cells[i]), 1);
+                display(fx, "period", text); CHECK(!strcmp(text, "ALL"));
+                display(fx, "roll_length", text); CHECK(!strcmp(text, "2 steps"));
+            }
+        }
+        fx->setParameter(fx, param("cell_1"), 1);
+        wheel(fx, 1, 1); wheel(fx, 1, 1); wheel(fx, 1, 1);
+        for (int i = 0; i < 40; ++i) process(fx);
+        display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROWS 01-04"));
+        wheel(fx, 1, 0);
+        for (int i = 0; i < 40; ++i) process(fx);
+        display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROW 05"));
+        CHECK(fx->getParameter(fx, param("cell_33")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_1")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_25")) == 0);
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1);
+        shutdown(nm.lfd, SHUT_RDWR);
+        close(nm.lfd);
+        pthread_join(span_th, NULL);
+        unlink(nm.path);
+        unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
     dlclose(fake);
     puts("VST host and fake ALSA integration passed");
     return 0;
