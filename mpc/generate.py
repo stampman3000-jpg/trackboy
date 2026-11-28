@@ -251,7 +251,7 @@ def grid_tab():
                                       ("TIMING", "timing"), ("ROLL", "roll_length"), ("CYCLE", "period"))):
         x = 622 + i * 112
         layout.append(f'text cx={x} cy=559 label="{label}" size=1.12 color=b8becb')
-        layout.append(f'readout cx={x} cy=587 w=104 h=26 label="" key={key} box=0 tsize=19 tcolor=f1f3f8')
+        layout.append(f'readout cx={x} cy=587 w=104 h=26 label="" key={key} box=0 tsize=19 tcolor=f1f3f8 when=screen_mode:Grid')
     for x, width, label, key in ((52, 72, "COPY", "copy_step"), (133, 78, "PASTE", "paste_step"),
                                   (214, 72, "UNDO", "undo"), (292, 72, "REDO", "redo"),
                                   (387, 106, "CLR STEP", "clear"),

@@ -33,6 +33,16 @@ for key in ('pitch', 'velocity', 'gate', 'timing', 'roll_length', 'period'):
     assert len(hits) == 1, ('GRID', key)
     x, y, w, h = map(float, hits[0]['bounds']['bounds'].split())
     assert 0 <= x and x + w <= 1280 and 0 <= y and y + h <= 628, ('GRID', key)
+    # Tap-to-edit: tapping the readout takes touch + data-wheel focus and edits the same
+    # parameter the Step popup stepper edits (Mouse Down drives the Q-Link handler: tap then drag).
+    edit = hits[0]
+    definition = defs[edit['componentData']['type']]
+    assert any(a['onAction'] == 'Mouse Down' and a['handler'] == 'Q-Link' and a['handleName'] == 'Data'
+               for a in definition['actions']), ('GRID', key)
+    assert any(p['componentData']['type'] == 'Focus' for p in definition['componentsData']), ('GRID', key)
+    assert edit['bounds']['acceptsHWFocus'] == 'Yes', ('GRID', key)
+    assert edit['bounds']['additionalInvalidatingHandles'] == [grid_mode], ('GRID', key)
+    assert not definition.get('ignoreMousePresses'), ('GRID', key)
 for key, mode in (('copy_pattern', tools_mode), ('paste_pattern', tools_mode),
                   ('eu_generate', tools_mode), ('velocity_scale', track_mode), ('velocity_fixed', track_mode)):
     hits = [c for c in page if mode in c['bounds']['additionalInvalidatingHandles'] and

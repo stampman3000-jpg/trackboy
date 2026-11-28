@@ -640,6 +640,40 @@ for _, page in pages:
             target['handle remapping']['map'] = [m for m in target['handle remapping']['map'] if m['key'] != 'Popup']
             page.append(target)
 
+# Tap-to-edit bottom readouts: NOTE, VEL, GATE, TIMING, ROLL and CYCLE become touch + data-wheel
+# targets that edit the same parameter as the Step popup stepper. They reuse the stepper's own
+# "Mouse Down -> Q-Link" action (tap, then drag) and Focus child, so the wheel follows the focus.
+EDITABLE_READOUTS = {params[k] for k in ('pitch', 'velocity', 'gate', 'timing', 'roll_length', 'period')}
+stepper_text = next(v for k, v in defs.items() if k.startswith('shStepText_'))
+stepper_mouse = next(a for a in stepper_text['actions'] if a['onAction'] == 'Mouse Down')
+stepper_focus = next(c for c in stepper_text['componentsData'] if c['componentData']['type'] == 'Focus')
+edit_defs = {}
+for _, page in pages:
+    for placed in page:
+        cd = placed['componentData']
+        if not cd['type'].startswith('shReadout') or cd['type'].endswith('_edit'):
+            continue
+        mapping = placed['handle remapping']['map']
+        if len(mapping) != 1 or mapping[0]['key'] != 'Data' or \
+                int(mapping[0]['value'].rsplit(' ', 1)[1]) not in EDITABLE_READOUTS:
+            continue
+        original = cd['type']
+        if original not in edit_defs:
+            variant = deepcopy(defs[original])
+            variant['actions'] = [deepcopy(stepper_mouse)]
+            variant['ignoreMousePresses'] = False
+            width, height = map(float, placed['bounds']['bounds'].split()[2:])
+            focus = deepcopy(stepper_focus)
+            focus['componentData']['data'].update({'outlineColour': 'ffc89ef7', 'outlineThickness': 2.0,
+                                                   'backgroundColour': '33c89ef7', 'backgroundInset': 1.0})
+            focus['bounds']['bounds'] = f'0 0 {width:g} {height:g}'
+            variant['componentsData'].insert(0, focus)
+            edit_defs[original] = original + '_edit'
+            definitions.append({'key': edit_defs[original], 'value': variant})
+            defs[edit_defs[original]] = variant
+        cd['type'] = edit_defs[original]
+        placed['bounds']['acceptsHWFocus'] = 'Yes'
+
 for _, page in pages:
     for placed in page:
         name = placed['componentData'].get('name', '')
