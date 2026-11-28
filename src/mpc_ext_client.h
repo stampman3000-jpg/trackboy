@@ -154,4 +154,13 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
                           int64_t len_ticks, const TbMpcRawNote *notes,
                           uint32_t note_count, TbMpcLane *out_lane);
 
+/* Euclidean fill of one lane (pure, unit-tested). Pulses are spread over `length` steps and
+ * rotated. layer == 0 overwrites the lane (pulse steps get one voice, other steps are cleared).
+ * layer != 0 adds the pulse note into a free voice (of TB_MPC_EXT_MAX_VOICES) on each pulse step
+ * and leaves every other step and voice alone; a pulse step whose voices are all taken by other
+ * notes is skipped. A pulse step that already holds `note` counts as present, not as a skip.
+ * Returns the number of skipped steps. *added (optional) receives how many voices were written. */
+unsigned tb_mpc_euclid_fill(TbMpcLane *lane, int length, int pulses, int rotate, int note,
+                            int velocity, int gate_pct, int layer, unsigned *added);
+
 #endif

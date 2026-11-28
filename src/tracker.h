@@ -159,6 +159,7 @@ int tb_cycle_on(const TbStep *step, int cycle);
 void tb_set_cycle(TbEngine *engine, int cycle, int enabled);
 void tb_set_roll(TbEngine *engine, int length, int rate, int end_velocity);
 int tb_euclidean_fill(TbEngine *engine, int track, int pulses, int rotate, int note, int velocity);
+int tb_euclidean_layer(TbEngine *engine, int track, int pulses, int rotate, int note, int velocity, int *skipped);
 void tb_navigate(TbEngine *engine, int track_delta, int row_delta);
 void tb_checkpoint(TbEngine *engine);
 int tb_undo(TbEngine *engine);

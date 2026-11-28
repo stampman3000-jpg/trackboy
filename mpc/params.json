@@ -2144,5 +2144,14 @@
       "On"
     ],
     "default": "Off"
+  },
+  {
+    "key": "eu_layer",
+    "name": "Euclid Mode",
+    "options": [
+      "Over",
+      "Layer"
+    ],
+    "default": "Over"
   }
 ]

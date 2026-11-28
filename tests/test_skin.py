@@ -50,6 +50,12 @@ for key, mode in (('copy_pattern', tools_mode), ('paste_pattern', tools_mode),
     assert len(hits) == 1, ('GRID', key, len(hits))
     _, y, _, h = map(float, hits[0]['bounds']['bounds'].split())
     assert y >= 0 and y + h <= 628
+eu_layer_hits = [c for c in page if tools_mode in c['bounds']['additionalInvalidatingHandles'] and
+                 any(m['value'] == f'Parameter {params["eu_layer"]}' for m in c['handle remapping']['map'])]
+assert len(eu_layer_hits) == 2
+for h in eu_layer_hits:
+    _, y, _, bh = map(float, h['bounds']['bounds'].split())
+    assert y >= 0 and y + bh <= 628
 for prefix, count, popup in [('cell', 128, 'popup_step'), ('head', 8, 'popup_track')]:
     for i in range(1, count + 1):
         cell = next(x for x in page if x['componentData']['name'] == f'{prefix} {i}')

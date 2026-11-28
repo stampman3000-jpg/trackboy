@@ -479,8 +479,62 @@ static void test_dynamic_tracks_add_rename_remove_and_overflow(void) {
     pthread_join(sth, NULL);
 }
 
+static void fill_cell(TbMpcLane *l, int step, const int *notes, int n) {
+    TbMpcCell *mc = &l->step[step];
+    memset(mc, 0, sizeof *mc);
+    for (int k = 0; k < TB_MPC_EXT_MAX_VOICES; ++k) mc->voice[k].note = -1;
+    for (int k = 0; k < n; ++k) { mc->voice[k].note = (int16_t)notes[k]; mc->voice[k].velocity = 90; mc->voice[k].gate = 50; }
+    mc->count = (uint8_t)n;
+}
+
+static void test_euclid_overwrite_and_layer(void) {
+    /* 4 pulses over 16 steps land on 0, 4, 8, 12. */
+    TbMpcLane lane; memset(&lane, 0, sizeof lane);
+    const int bd[] = {36}, chord[] = {48, 52, 55}, full[] = {40, 41, 42, 43};
+    for (int i = 0; i < TB_MPC_EXT_MAX_STEPS; ++i) fill_cell(&lane, i, NULL, 0);
+    fill_cell(&lane, 1, bd, 1);        /* off-pulse note */
+    fill_cell(&lane, 4, chord, 3);     /* pulse step with one free voice */
+    fill_cell(&lane, 8, full, 4);      /* pulse step with all four voices taken */
+    fill_cell(&lane, 12, bd, 1);       /* pulse step that already holds the pulse note */
+    TbMpcLane base = lane;
+
+    /* Layer mode: keeps everything, adds into free voices, skips and counts the full step. */
+    unsigned added = 99;
+    unsigned skipped = tb_mpc_euclid_fill(&lane, 16, 4, 0, 36, 100, 80, 1, &added);
+    assert(skipped == 1 && added == 2); /* steps 0 and 4 written, 8 skipped, 12 already present */
+    assert(lane.step[0].count == 1 && lane.step[0].voice[0].note == 36 && lane.step[0].voice[0].velocity == 100);
+    assert(lane.step[1].count == 1 && lane.step[1].voice[0].note == 36);   /* untouched */
+    assert(lane.step[4].count == 4 && lane.step[4].voice[0].note == 36 && lane.step[4].voice[1].note == 48 &&
+           lane.step[4].voice[3].note == 55);                              /* sorted, chord intact */
+    assert(lane.step[8].count == 4 && lane.step[8].voice[0].note == 40);   /* skipped, unchanged */
+    assert(lane.step[12].count == 1);
+    assert(lane.step[2].count == 0);
+
+    /* Layering twice is idempotent: the pulse note is already present, only the full step skips. */
+    skipped = tb_mpc_euclid_fill(&lane, 16, 4, 0, 36, 100, 80, 1, &added);
+    assert(skipped == 1 && added == 0);
+    /* A different note on the now-full chord step (4 voices) is skipped as well. */
+    skipped = tb_mpc_euclid_fill(&lane, 16, 4, 0, 60, 100, 80, 1, &added);
+    assert(skipped == 2 && added == 2); /* steps 0 and 12 had room, steps 4 and 8 are full */
+
+    /* Overwrite (the default) wipes the lane and writes one voice per pulse. */
+    lane = base;
+    skipped = tb_mpc_euclid_fill(&lane, 16, 4, 0, 36, 100, 80, 0, &added);
+    assert(skipped == 0 && added == 4);
+    for (int i = 0; i < 16; ++i) {
+        int on = (i % 4) == 0;
+        assert(lane.step[i].count == (on ? 1 : 0));
+        if (on) assert(lane.step[i].voice[0].note == 36);
+    }
+    /* Rotation moves the pulses in both modes. */
+    lane = base;
+    (void)tb_mpc_euclid_fill(&lane, 16, 4, 2, 60, 100, 80, 0, &added);
+    assert(lane.step[2].count == 1 && lane.step[0].count == 0 && lane.step[6].count == 1);
+}
+
 int main(void) {
     test_pack_chords_and_microtiming();
+    test_euclid_overwrite_and_layer();
     test_v2_pinned_columns_chords_and_set_len();
     test_dynamic_tracks_add_rename_remove_and_overflow();
     puts("MPC ext client mirror tests passed");

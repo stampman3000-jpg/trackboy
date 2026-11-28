@@ -131,6 +131,7 @@ params += [
     {"key": "track_page", "name": "Track Popup Page", "options": ["TRACK", "TOOLS"], "default": "TRACK"},
     {"key": "screen_mode", "name": "Screen Visibility", "options": ["Grid", "Step", "Track", "Tools"], "default": "Grid"},
     {"key": "bridge_missing", "name": "Bridge Missing", "options": ["Off", "On"], "default": "Off"},
+    {"key": "eu_layer", "name": "Euclid Mode", "options": ["Over", "Layer"], "default": "Over"},
 ]
 locked = (HERE / "params.lock").read_text().splitlines()
 if [p["key"] for p in params][:len(locked)] != locked:
@@ -222,6 +223,7 @@ def grid_popups():
     popup_switches("Tools", (
         (621, 478, 68, "Scale scope", "key_scope"), (809, 478, 64, "Scale notes", "input_scale"),
         (1001, 478, 64, "Follow", "follow"),
+        (621, 558, 68, "Euclid mode", "eu_layer"),
     ))
     popup_buttons("Tools", 478, ((1159, 150, "GENERATE", "eu_generate"),))
     popup_buttons("Tools", 641, (

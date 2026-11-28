@@ -404,6 +404,31 @@ int tb_euclidean_fill(TbEngine *e, int track, int pulses, int rotate, int note, 
     return 1;
 }
 
+/* Layered Euclid for the MIDI engine: each step holds one note, so a "free voice" is a rest.
+ * Pulse steps that are empty get the note; pulse steps already holding another note are skipped
+ * and counted; steps off the pulse pattern are never touched. Returns steps written. */
+int tb_euclidean_layer(TbEngine *e, int track, int pulses, int rotate, int note, int velocity, int *skipped) {
+    track = clamp(track, 0, TB_TRACKS - 1);
+    TbTrack *tr = &e->pattern.track[track];
+    int length = clamp(tr->length, 1, TB_STEPS);
+    pulses = clamp(pulses, 0, length); rotate %= length; if (rotate < 0) rotate += length;
+    note = clamp(note, 0, 127); velocity = clamp(velocity, 1, 127);
+    int written = 0, skips = 0, checkpointed = 0;
+    for (int i = 0; i < length; ++i) {
+        int pos = (i - rotate + length) % length;
+        if (!(pulses && ((pos * pulses) % length < pulses))) continue;
+        TbStep *s = &tr->step[i];
+        if (s->note == note) continue;
+        if (s->note != TB_REST) { ++skips; continue; }
+        if (!checkpointed) { tb_checkpoint(e); checkpointed = 1; }
+        s->note = (int16_t)note; s->velocity = (uint8_t)velocity;
+        s->key_anchor = (uint8_t)(e->pattern.global_key ? e->pattern.global_root + 1 : 0);
+        ++written;
+    }
+    if (skipped) *skipped = skips;
+    return written;
+}
+
 void tb_navigate(TbEngine *e, int track_delta, int row_delta) {
     TbPattern *p = &e->pattern;
     int track = clamp(p->selected_track + track_delta, 0, TB_TRACKS - 1);

@@ -133,7 +133,8 @@ typedef struct {
     int clipboard_notice, clipboard_notice_frames;
     uint64_t created_ms;
     int bridge_missing;
-    int eu_pulses[TB_TRACKS], eu_rotate[TB_TRACKS], eu_note[TB_TRACKS], eu_velocity[TB_TRACKS];
+    int eu_pulses[TB_TRACKS], eu_rotate[TB_TRACKS], eu_note[TB_TRACKS], eu_velocity[TB_TRACKS], eu_layer[TB_TRACKS];
+    int eu_skips;
 } Adapter;
 
 static const char *CHANGED_KEYS[] = {
@@ -143,7 +144,7 @@ static const char *CHANGED_KEYS[] = {
     "cycle_1", "cycle_2", "cycle_3", "cycle_4", "timing", "pattern", "destination",
     "scale", "root", "swing", "ui_mode", "popup_step", "popup_track", "advance_mode", "advance_by",
     "eu_pulses", "eu_rotate", "eu_note", "eu_velocity", "roll_length", "roll_end_velocity", "key_scope", "input_scale",
-    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "row_cursor"
+    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "eu_layer", "row_cursor"
 };
 enum { CHANGED_COUNT = (int)(sizeof CHANGED_KEYS / sizeof CHANGED_KEYS[0]) };
 #define CHANGED_ALL ((UINT64_C(1) << CHANGED_COUNT) - 1)
@@ -1276,6 +1277,8 @@ static void set_param(void *inst, const char *key, const char *val) {
         s->eu_note[p->selected_track] = limit(v, 0, 127);
     } else if (!strcmp(key, "eu_velocity")) {
         s->eu_velocity[p->selected_track] = limit(v, 1, 127);
+    } else if (!strcmp(key, "eu_layer")) {
+        s->eu_layer[p->selected_track] = v != 0;
     } else if (!strcmp(key, "eu_generate") && v) {
         int t = p->selected_track;
         if (s->mpc_snap.connected) {
@@ -1283,29 +1286,34 @@ static void set_param(void *inst, const char *key, const char *val) {
             TbMpcLane next;
             if (li >= 0 && native_get_clean_lane(s, li, &next)) {
                 int len = next.length > 0 && next.length <= TB_MPC_EXT_MAX_STEPS ? next.length : 16;
-                int pulses = limit(s->eu_pulses[t], 0, len);
-                int rot = s->eu_rotate[t] % len;
-                if (rot < 0) rot += len;
                 int note = tb_pattern_input_pitch(p, t, s->eu_note[t]);
                 int vel = limit(s->eu_velocity[t], 1, 127);
                 int gate = tb_gate_code_to_pct(tr->default_gate ? tr->default_gate : 80);
-                for (int i = 0; i < len; ++i) {
-                    int pos = (i - rot + len) % len;
-                    int on = pulses && ((pos * pulses) % len < pulses);
-                    TbMpcCell *mc = &next.step[i];
-                    memset(mc, 0, sizeof *mc);
-                    for (int k = 0; k < TB_MPC_EXT_MAX_VOICES; ++k) mc->voice[k].note = -1;
-                    if (on) {
-                        mc->count = 1;
-                        mc->voice[0] = native_make_voice(i, note, vel, gate, 0, 100);
-                    }
+                unsigned added = 0;
+                unsigned skipped = tb_mpc_euclid_fill(&next, len, s->eu_pulses[t], s->eu_rotate[t],
+                                                      note, vel, gate, s->eu_layer[t], &added);
+                s->eu_skips = (int)skipped;
+                if (!s->eu_layer[t] || added > 0) native_commit_lane(s, li, &next, 0);
+                if (skipped > 0) {
+                    s->clipboard_notice = 8;
+                    s->clipboard_notice_frames = 88200;
+                    s->changed |= CHANGED_ALL;
                 }
-                native_commit_lane(s, li, &next, 0);
             }
             return;
         }
-        if (tb_euclidean_fill(e, t, s->eu_pulses[t], s->eu_rotate[t], s->eu_note[t], s->eu_velocity[t]))
-            s->changed |= CHANGED_ALL;
+        if (s->eu_layer[t]) {
+            int skipped = 0;
+            int wrote = tb_euclidean_layer(e, t, s->eu_pulses[t], s->eu_rotate[t],
+                                           s->eu_note[t], s->eu_velocity[t], &skipped);
+            s->eu_skips = skipped;
+            if (skipped > 0) { s->clipboard_notice = 8; s->clipboard_notice_frames = 88200; }
+            if (wrote || skipped > 0) s->changed |= CHANGED_ALL;
+        } else {
+            s->eu_skips = 0;
+            if (tb_euclidean_fill(e, t, s->eu_pulses[t], s->eu_rotate[t], s->eu_note[t], s->eu_velocity[t]))
+                s->changed |= CHANGED_ALL;
+        }
     } else if (!strcmp(key, "roll_length")) {
         v = limit(v, 0, TB_STEPS);
         if (step->roll_length != v) {
@@ -2023,6 +2031,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "eu_note")) return snprintf(buf, n, "%d", s->eu_note[p->selected_track]);
     if (!strcmp(key, "eu_note_display")) { note_name(s->eu_note[p->selected_track], buf, n); return (int)strlen(buf); }
     if (!strcmp(key, "eu_velocity")) return snprintf(buf, n, "%d", s->eu_velocity[p->selected_track]);
+    if (!strcmp(key, "eu_layer")) return snprintf(buf, n, "%d", s->eu_layer[p->selected_track]);
     if (!strcmp(key, "roll_length")) return snprintf(buf, n, "%d", step->roll_length);
     if (!strcmp(key, "roll_length_display")) {
         if (step->roll_length) return snprintf(buf, n, "%d steps", step->roll_length);
@@ -2147,6 +2156,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             if (s->clipboard_notice == 5) return snprintf(buf, n, "PATTERN COPIED");
             if (s->clipboard_notice == 6) return snprintf(buf, n, "PATTERN PASTED");
             if (s->clipboard_notice == 7) return snprintf(buf, n, "COPY A PATTERN FIRST");
+            if (s->clipboard_notice == 8) return snprintf(buf, n, "EUCLID: %d FULL SKIPPED", s->eu_skips);
         }
         if (s->mpc_snap.connected) {
             int sel_li = native_selected_lane_idx(s);

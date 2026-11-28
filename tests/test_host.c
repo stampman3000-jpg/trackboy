@@ -1211,6 +1211,36 @@ int main(void) {
         fx->setParameter(fx, param("eu_generate"), 1);
         CHECK(nm_wait_note(&nm, 0, 60, 4) && nm_has_note(&nm, 960, 60));
 
+        /* Layered Euclid: adds into free voices (up to 4) without wiping; skips full steps and counts skips. */
+        {
+            struct timespec dts = { 0, 260000000L }; /* clear 250ms momentary button debounce */
+            fx->setParameter(fx, param("eu_layer"), 1.0f);
+            nanosleep(&dts, NULL);
+            fx->setParameter(fx, param("eu_note"), 64.0f / 127.0f);
+            fx->setParameter(fx, param("eu_generate"), 1);
+            CHECK(nm_wait_note(&nm, 0, 64, 8) && nm_has_note(&nm, 0, 60));
+            nanosleep(&dts, NULL);
+            fx->setParameter(fx, param("eu_note"), 67.0f / 127.0f);
+            fx->setParameter(fx, param("eu_generate"), 1);
+            CHECK(nm_wait_note(&nm, 0, 67, 12));
+            nanosleep(&dts, NULL);
+            fx->setParameter(fx, param("eu_note"), 72.0f / 127.0f);
+            fx->setParameter(fx, param("eu_generate"), 1);
+            CHECK(nm_wait_note(&nm, 0, 72, 16));
+            /* Now all 4 voices on steps 0, 4, 8, 12 are full -> layering a 5th note skips all 4 and reports skips. */
+            nanosleep(&dts, NULL);
+            fx->setParameter(fx, param("eu_note"), 76.0f / 127.0f);
+            fx->setParameter(fx, param("eu_generate"), 1);
+            display(fx, "port_status", text); CHECK(!strcmp(text, "EUCLID: 4 FULL SKIPPED"));
+            CHECK(nm_wait_note(&nm, 0, 60, 16) && !nm_has_note(&nm, 0, 76));
+            /* Switching back to Overwrite (default) wipes back to 4 notes. */
+            nanosleep(&dts, NULL);
+            fx->setParameter(fx, param("eu_layer"), 0.0f);
+            fx->setParameter(fx, param("eu_note"), 60.0f / 127.0f);
+            fx->setParameter(fx, param("eu_generate"), 1);
+            CHECK(nm_wait_note(&nm, 0, 60, 4) && !nm_has_note(&nm, 0, 64));
+        }
+
         /* Native rolls: roll length / rate / end velocity bake the same hits the MIDI engine plays
          * (1/32 spacing = 120 ticks, linear velocity ramp, default 80% gate of the spacing). */
         fx->setParameter(fx, param("cell_1"), 1.0f);

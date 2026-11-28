@@ -1345,8 +1345,31 @@ static void roll_parity_native_and_midi(void) {
     }
 }
 
+static void euclid_layer_mode(void) {
+    TbEngine e; tb_init(&e, NULL, NULL);
+    TbTrack *tr = &e.pattern.track[0];
+    for (int i = 0; i < TB_STEPS; ++i) { tr->step[i].note = TB_REST; }
+    tr->length = 16;
+    tr->step[1].note = 50; tr->step[1].velocity = 70;  /* off-pulse note survives */
+    tr->step[4].note = 61;                            /* pulse step holding another note */
+    tr->step[8].note = 36;                            /* pulse step already holding the note */
+    int skipped = -1;
+    CHECK(tb_euclidean_layer(&e, 0, 4, 0, 36, 99, &skipped) == 2); /* steps 0 and 12 written */
+    CHECK(skipped == 1);                                          /* step 4 is occupied */
+    CHECK(tr->step[0].note == 36 && tr->step[0].velocity == 99 && tr->step[12].note == 36);
+    CHECK(tr->step[1].note == 50 && tr->step[1].velocity == 70 && tr->step[4].note == 61 && tr->step[8].note == 36);
+    CHECK(tr->step[2].note == TB_REST);
+    CHECK(tb_undo(&e) && tr->step[0].note == TB_REST && tr->step[12].note == TB_REST && tr->step[1].note == 50);
+    /* Overwrite stays the default behaviour and still wipes the lane. */
+    CHECK(tb_euclidean_fill(&e, 0, 4, 0, 36, 99));
+    CHECK(tr->step[1].note == TB_REST && tr->step[4].note == 36 && tr->step[0].note == 36);
+    /* Nothing to add: no checkpoint churn, no writes. */
+    CHECK(tb_euclidean_layer(&e, 0, 4, 0, 36, 99, &skipped) == 0 && skipped == 0);
+}
+
 int main(void) {
     start_and_offsets();
+    euclid_layer_mode();
     roll_parity_native_and_midi();
     shared_channel_orders_note_off_before_fresh_note_on();
     short_forward_seek_skips_intervening_steps();

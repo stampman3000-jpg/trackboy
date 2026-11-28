@@ -109,6 +109,41 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
     out_lane->overflow = overflow;
 }
 
+unsigned tb_mpc_euclid_fill(TbMpcLane *lane, int length, int pulses, int rotate, int note,
+                            int velocity, int gate_pct, int layer, unsigned *added) {
+    unsigned skipped = 0, wrote = 0;
+    length = clamp_i(length, 1, TB_MPC_EXT_MAX_STEPS);
+    pulses = clamp_i(pulses, 0, length);
+    rotate %= length; if (rotate < 0) rotate += length;
+    for (int i = 0; i < length; ++i) {
+        int pos = (i - rotate + length) % length;
+        int on = pulses && ((pos * pulses) % length < pulses);
+        TbMpcCell *mc = &lane->step[i];
+        if (!layer) {
+            memset(mc, 0, sizeof *mc);
+            for (int k = 0; k < TB_MPC_EXT_MAX_VOICES; ++k) mc->voice[k].note = -1;
+        }
+        if (!on) continue;
+        int present = 0;
+        for (unsigned k = 0; k < mc->count; ++k) if (mc->voice[k].note == note) present = 1;
+        if (present) continue;
+        if (mc->count >= TB_MPC_EXT_MAX_VOICES) { ++skipped; continue; }
+        TbMpcVoice v;
+        memset(&v, 0, sizeof v);
+        v.note = (int16_t)clamp_i(note, 0, 127);
+        v.velocity = (uint8_t)clamp_i(velocity, 1, 127);
+        v.gate = (uint16_t)clamp_i(gate_pct, 1, 3200);
+        v.prob = 100;
+        unsigned pos2 = mc->count;
+        while (pos2 > 0 && mc->voice[pos2 - 1].note > v.note) { mc->voice[pos2] = mc->voice[pos2 - 1]; --pos2; }
+        mc->voice[pos2] = v;
+        mc->count++;
+        ++wrote;
+    }
+    if (added) *added = wrote;
+    return skipped;
+}
+
 /* --------------------------------------------------------------------------
  * Unix domain socket client I/O (runs ONLY on the low-priority poller thread)
  * -------------------------------------------------------------------------- */
