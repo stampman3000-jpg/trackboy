@@ -18,15 +18,30 @@ with Image.open(skin / 'sh_cycle_touch.png') as touch:
     assert touch.mode == 'RGBA' and touch.getpixel((0, 0))[3] == 1
     cycle_touch_size = touch.size
 page = defs['GRID|GRID']['componentsData']
-for name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK', 'SELECT'):
+for name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLR TRK', 'SELECT'):
     buttons = [c for c in page if c['componentData'].get('name') == name and
                grid_mode in c['bounds']['additionalInvalidatingHandles']]
     assert len(buttons) == 1 and buttons[0]['bounds']['acceptsHWFocus'] == 'No'
 select = next(c for c in page if c['componentData'].get('name') == 'SELECT')
 select_def = defs[select['componentData']['type']]
+assert select['handle remapping']['map'] == [{'key': 'Data', 'value': f'Parameter {params["select_mode"]}'}]
+assert any(a['onAction'] == 'Mouse Down' and a['handler'] == 'Toggle Switch' for a in select_def['actions'])
 select_button = next(c['componentData']['data'] for c in select_def['componentsData']
                      if c['componentData']['type'] == 'Button')
 assert select_button['onImage'] != select_button['offImage']
+clear_step = next(c for c in page if c['componentData'].get('name') == 'CLR STEP')
+clear_track = next(c for c in page if c['componentData'].get('name') == 'CLR TRK')
+assert select['bounds']['bounds'].split()[2:] == clear_step['bounds']['bounds'].split()[2:]
+assert select['bounds']['bounds'].split()[2:] == clear_track['bounds']['bounds'].split()[2:]
+assert any(c['componentData'].get('name') == 'CLEAR TRACK' and
+           track_mode in c['bounds']['additionalInvalidatingHandles'] for c in page)
+with Image.open(skin / select_button['offImage']) as select_off, \
+     Image.open(skin / select_button['onImage']) as select_on, \
+     Image.open(skin / 'sh_btn_clear_CLR_STEP_off.png') as clear_off, \
+     Image.open(skin / 'sh_seg_advance_mode_0_on.png') as hold_on:
+    assert select_off.size == select_on.size == clear_off.size == (88, 42)
+    assert select_off.getpixel((5, 10)) == clear_off.getpixel((5, 10))
+    assert select_on.getpixel((5, 10)) == hold_on.getpixel((5, 10))
 for key in ('destination', 'channel', 'advance_by', 'page', 'group', 'pattern'):
     for control in (key, f'{key}_prev', f'{key}_next'):
         hits = [c for c in page if grid_mode in c['bounds']['additionalInvalidatingHandles'] and

@@ -346,6 +346,8 @@ def _draw_button(w, h, label, variant='neutral', active=False):
     palettes = {
         'neutral': (('#533c6f', '#3d2c52', '#c8a3f5', '#9672c2', '#d7b9fa') if active else
                     ('#20222a', '#16181e', '#323642', '#424756', None)),
+        'select':  (('#46335e', '#332445', '#be9ce8', '#b78ce6', None) if active else
+                    ('#20222a', '#16181e', '#323642', '#424756', None)),
         'teal':    (('#236d5e', '#174e43', '#85e8d0', '#6bcab4', '#9ef5df') if active else
                     ('#14352f', '#0e2622', '#3c8575', '#4b9c8a', '#5bc8af')),
         'danger':  (('#662935', '#491d26', '#df7d8d', '#b85c6b', '#f28c9c') if active else
@@ -677,7 +679,7 @@ for _, page in pages:
 for _, page in pages:
     for placed in page:
         name = placed['componentData'].get('name', '')
-        if name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK', 'SELECT') and any(
+        if name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLR TRK', 'SELECT') and any(
             h == f'IndexedEnabling/0/4/Parameter {params["screen_mode"]}'
             for h in placed['bounds']['additionalInvalidatingHandles']
         ):
@@ -798,7 +800,8 @@ button_labels = {
 }
 for key, label in button_labels:
     slug = ''.join(c if c.isalnum() else '_' for c in label).strip('_') or 'x'
-    variant = 'teal' if key == 'eu_generate' else 'danger' if key in ('clear_track', 'defaults') else 'neutral'
+    variant = ('select' if key == 'select_mode' else 'teal' if key == 'eu_generate' else
+               'danger' if key in ('clear_track', 'defaults') else 'neutral')
     for image in skin.glob(f'sh_btn_{key}_{slug}_*.png'):
         if not (image.stem.endswith('_on') or image.stem.endswith('_off')):
             continue

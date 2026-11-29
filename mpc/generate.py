@@ -258,9 +258,9 @@ def grid_tab():
     for x, width, label, key in ((47, 62, "COPY", "copy_step"), (114, 64, "PASTE", "paste_step"),
                                   (180, 58, "UNDO", "undo"), (242, 58, "REDO", "redo"),
                                   (319, 88, "CLR STEP", "clear"),
-                                  (423, 112, "CLEAR TRACK", "clear_track")):
+                                  (419, 88, "CLR TRK", "clear_track"),
+                                  (519, 88, "SELECT", "select_mode")):
         layout.append(f'button cx={x} cy=652 w={width} h=42 label="{label}" key={key} when=screen_mode:Grid')
-    layout.append('toggle cx=542 cy=652 w=80 h=42 label="SELECT" key=select_mode when=screen_mode:Grid')
     layout.extend([
         'text cx=670 cy=620 label="ENTRY" size=1.1 color=a6abb8',
         'enum_h cx=670 cy=652 sw=60 sh=42 key=advance_mode label="" when=screen_mode:Grid',
