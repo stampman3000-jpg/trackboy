@@ -122,7 +122,8 @@ def _draw_stripes(draw, x, y, height=18, colors=('#5bc8af', '#b78ce6', '#e9a94f'
         draw.polygon(pts, fill=col)
 
 
-def _draw_card(draw, x, y, x2, y2, title=None, accent='orchid', header_h=24, fill='#121317', compact=False):
+def _draw_card(draw, x, y, x2, y2, title=None, accent='orchid', header_h=24, fill='#121317', compact=False,
+               title_size=11.5):
     """Draw a beveled module card with optional header band or compact corner-stripe badge (1x coords)."""
     X, Y, X2, Y2 = x * SS, y * SS, x2 * SS, y2 * SS
     rad = 6 * SS
@@ -143,7 +144,7 @@ def _draw_card(draw, x, y, x2, y2, title=None, accent='orchid', header_h=24, fil
             draw.line((X + 2, Y + hh, X2 - 2, Y + hh), fill='#090a0d', width=2)
             draw.line((X + 2, Y + hh + 2, X2 - 2, Y + hh + 2), fill='#262933', width=1)
             _draw_stripes(draw, X + 10 * SS, Y + (header_h - 11) * SS // 2, height=11 * SS, colors=(col, hi, col))
-            draw.text((X + 42 * SS, Y + hh // 2), title.upper(), fill='#dfe3ed', font=font(11.5 * SS, bold=True), anchor='lm')
+            draw.text((X + 42 * SS, Y + hh // 2), title.upper(), fill='#dfe3ed', font=font(title_size * SS, bold=True), anchor='lm')
 
 
 def _draw_vfd_glass(draw, x, y, x2, y2, accent='#5bc8af', scanlines=True):
@@ -337,6 +338,28 @@ def _paint_popup(frame, mode, widgets, x0, y0, w, h):
     return base.convert('RGB').resize((w, h), Image.Resampling.LANCZOS)
 
 
+def _render_guide_faceplate(widgets):
+    base, draw = _make_chassis(1280, 628, seed=197, top_col=(22, 23, 27), bot_col=(11, 12, 15),
+                               rail_top=False, rail_bot=False, bolts=False)
+    draw.rectangle((2, 2, 1278 * SS - 2, 42 * SS), fill='#1c1e25')
+    draw.line((2, 42 * SS, 1278 * SS - 2, 42 * SS), fill='#08090c', width=2)
+    _draw_stripes(draw, 24 * SS, 13 * SS, height=16 * SS)
+    draw.text((64 * SS, 22 * SS), 'TRACKBOY  /  QUICK GUIDE', fill='#f2f4f8',
+              font=font(18 * SS, bold=True), anchor='lm')
+    _draw_card(draw, 16, 52, 615, 496, title='MPC touch', accent='orchid', header_h=32, title_size=16)
+    _draw_card(draw, 627, 52, 1264, 496, title='Mac keyboard  /  helper 0.4.0', accent='teal', header_h=32, title_size=16)
+    _draw_card(draw, 16, 508, 1264, 592, title='Native mode', accent='amber', header_h=32, title_size=16)
+    for kind, field in widgets:
+        if kind != 'text':
+            continue
+        x, y = int(field['cx']), int(field['cy']) - 86
+        colour = field.get('color', 'edf0f7')
+        size = round((10 + float(field.get('size', '3')) * 3) * SS)
+        draw.text((x * SS, y * SS), field['label'], fill='#' + colour,
+                  font=font(size, bold=colour in ('cda9f4', '85e8d0')), anchor='lm')
+    return base.convert('RGB').resize((1280, 628), Image.Resampling.LANCZOS)
+
+
 def _draw_button(w, h, label, variant='neutral', active=False):
     """Render a 2x-supersampled carbon-black hardware keycap button."""
     W, H = w * SS, h * SS
@@ -510,6 +533,8 @@ for number, widgets in enumerate(layout):
     if number == grid_index:
         grid_bg = _render_grid_faceplate(widgets)
         grid_bg.save(path)
+    elif tab_names[number] == 'GUIDE':
+        _render_guide_faceplate(widgets).save(path)
     else:
         with Image.open(path) as source:
             im = source.convert('RGB')

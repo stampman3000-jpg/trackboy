@@ -200,7 +200,21 @@ for col, keys in enumerate(QLINK_COLUMNS):
     for row, key in enumerate(keys):
         expected[f'Q-Link {13 + col - 4 * row}'] = params[key]
 assert grid_links == expected, grid_links
-assert [t['tabName'] for t in tui['pageData']['tabs']] == ['GRID']
+assert [t['tabName'] for t in tui['pageData']['tabs']] == ['GRID', 'GUIDE']
+guide = defs['GUIDE|GUIDE']['componentsData']
+assert all(not c['handle remapping']['map'] for c in guide)
+assert all(not defs.get(c['componentData']['type'], {}).get('actions') for c in guide)
+guide_links = next(item['Q-Links'] for item in qlinks if item['Tab'] == 2)
+assert all(value == -1 for value in guide_links.values())
+with Image.open(skin / 'sh_bg_1.png') as guide_image:
+    assert guide_image.size == (1280, 628)
+guide_text = (root / 'layout.conf').read_text().split('[tab GUIDE]', 1)[1]
+for item in ('Tap track header', 'Double-tap track header', 'Tap a step', 'Double-tap step', 'SELECT on + tap', 'Shift + jog',
+             'CLR STEP', 'CLR TRK', 'HOLD / ADVANCE', 'GENERATE', 'Shift-click', 'Cmd-click',
+             'Cmd-A', 'Shift-Up / Down', 'Option-Up / Down', 'Return / Escape', 'Delete / Backspace',
+             'Cmd-C / X / V', 'Cmd-Z / Shift-Cmd-Z', 'AWSEDFTGYHUJKOL', 'Z / X',
+             "Use the MPC's own Undo / Redo for native clip edits."):
+    assert f'label="{item}"' in guide_text, item
 
 # Two components can overlap only if their gates are mutually exclusive.
 for tab in tui['pageData']['tabs']:

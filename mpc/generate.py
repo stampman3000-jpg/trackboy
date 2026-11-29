@@ -283,5 +283,48 @@ def grid_tab():
     layout.append('qlinks "GRID" = ' + ",".join(keys))
 
 
+def guide_tab():
+    layout.extend(["", "[tab GUIDE]"])
+    touch = (
+        ("Tap track header", "Select a track"),
+        ("Double-tap track header", "Open Track / Tools"),
+        ("Tap a step", "Select a step"),
+        ("Double-tap step", "Open step editor"),
+        ("SELECT on + tap", "Add / remove steps"),
+        ("Shift + jog", "Select a range"),
+        ("Bottom step fields", "Edit selected steps"),
+        ("CLR STEP", "Clear selected steps"),
+        ("CLR TRK", "Clear current track"),
+        ("HOLD / ADVANCE", "Hold / move on entry"),
+        ("GENERATE", "Euclid fill; undo restores"),
+    )
+    keyboard = (
+        ("Arrows", "Move track / row"),
+        ("Shift-click", "Select range in track"),
+        ("Cmd-click", "Toggle a step"),
+        ("Cmd-A", "Select all 64 steps"),
+        ("Shift-Up / Down", "Extend / shrink selection"),
+        ("Option-Up / Down", "Transpose selected notes"),
+        ("Return / Escape", "Open step / close panel"),
+        ("Delete / Backspace", "Clear selected steps"),
+        ("Cmd-C / X / V", "Copy / cut / paste"),
+        ("Cmd-Z / Shift-Cmd-Z", "Undo / redo (MIDI mode)"),
+        ("AWSEDFTGYHUJKOL", "Notes, C3 on A"),
+        ("Z / X", "Octave down / up"),
+    )
+    for x, y, rows, colour in ((40, 112, touch, "cda9f4"), (650, 128, keyboard, "85e8d0")):
+        for i, (key, meaning) in enumerate(rows):
+            cy = y + i * (31 if x == 40 else 29) + 86
+            layout.append(f'text cx={x} cy={cy} label="{key}" size=3 color={colour}')
+            layout.append(f'text cx={x + (228 if x == 40 else 265)} cy={cy} label="{meaning}" size=3 color=edf0f7')
+    layout.extend([
+        'text cx=40 cy=557 label="SELECT resets on track or pattern change." size=2.5 color=a6abb8',
+        'text cx=650 cy=189 label="Set track input to REMOTE; bring Remote Screen Viewer forward." size=2.3 color=a6abb8',
+        'text cx=42 cy=648 label="Use the MPC\'s own Undo / Redo for native clip edits." size=3 color=edf0f7',
+        'qlinks "GUIDE" = -',
+    ])
+
+
 grid_tab()
+guide_tab()
 (HERE / "layout.conf").write_text("\n".join(layout) + "\n")
