@@ -532,9 +532,33 @@ static void test_euclid_overwrite_and_layer(void) {
     assert(lane.step[2].count == 1 && lane.step[0].count == 0 && lane.step[6].count == 1);
 }
 
+static void test_selection_queue_keeps_edits_separate(void) {
+    TbMpcExt *c = calloc(1, sizeof *c);
+    assert(c);
+    assert(!pthread_mutex_init(&c->q_lock, NULL));
+    assert(!pthread_cond_init(&c->wake_cond, NULL));
+    atomic_init(&c->pending_writes, 0);
+    TbMpcRawNote note = { .tick = 0, .length = 240, .note = 60, .vel = 90, .prob = 100 };
+    assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 1, 0, 15360, &note, 1));
+    assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 1, 0, 15360, &note, 1));
+    assert(c->q_count == 1);
+    assert(tb_mpc_ext_queue_replace_region(c, 1, 0, 1, 0, 600, &note, 1));
+    assert(tb_mpc_ext_queue_replace_region(c, 1, 0, 1, 720, 1200, &note, 1));
+    assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 1, 0, 15360, &note, 1));
+    assert(c->q_count == 4 && atomic_load(&c->pending_writes) == 4);
+    assert(c->q[1].kind == TB_MPC_OP_REPLACE_REGION && c->q[1].del_t0 == 0);
+    assert(c->q[2].kind == TB_MPC_OP_REPLACE_REGION && c->q[2].del_t0 == 720);
+    assert(c->q[3].kind == TB_MPC_OP_REPLACE_CLIP);
+    for (unsigned i = 0; i < c->q_count; ++i) free(c->q[i].batch);
+    pthread_cond_destroy(&c->wake_cond);
+    pthread_mutex_destroy(&c->q_lock);
+    free(c);
+}
+
 int main(void) {
     test_pack_chords_and_microtiming();
     test_euclid_overwrite_and_layer();
+    test_selection_queue_keeps_edits_separate();
     test_v2_pinned_columns_chords_and_set_len();
     test_dynamic_tracks_add_rename_remove_and_overflow();
     puts("MPC ext client mirror tests passed");

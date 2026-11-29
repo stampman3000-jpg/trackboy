@@ -521,7 +521,7 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
 
 static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op) {
     if (!ensure_connected(c)) return 0;
-    if (op->kind == TB_MPC_OP_REPLACE_CLIP) {
+    if (op->kind == TB_MPC_OP_REPLACE_CLIP || op->kind == TB_MPC_OP_REPLACE_REGION) {
         char hdr[160], resp[256];
         uint32_t cnt = op->batch_count <= TB_MPC_EXT_MAX_NOTES ? op->batch_count : TB_MPC_EXT_MAX_NOTES;
         if (op->if_epoch)
@@ -819,9 +819,9 @@ int tb_mpc_ext_queue_set_len(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t i
     return ok;
 }
 
-int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
-                                  int64_t del_t0, int64_t del_t1,
-                                  const TbMpcRawNote *notes, uint32_t note_count) {
+static int queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                              int64_t del_t0, int64_t del_t1,
+                              const TbMpcRawNote *notes, uint32_t note_count, int region) {
     if (note_count > TB_MPC_EXT_MAX_NOTES) note_count = TB_MPC_EXT_MAX_NOTES;
     TbMpcRawNote *copy = NULL;
     if (note_count > 0 && notes) {
@@ -833,10 +833,10 @@ int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint3
     }
     int ok = 0;
     pthread_mutex_lock(&c->q_lock);
-    /* Coalesce with any already-queued REPLACE_CLIP for the same (col, row) so
-     * rapid rule tweaks never back up the queue. */
-    for (unsigned i = 0; i < c->q_count; ++i) {
-        unsigned idx = (c->q_head + i) % TB_MPC_EXT_WRITE_Q;
+    /* Adjacent whole-clip updates may be combined; selection edits keep their
+     * own undo and must not be crossed by a later coalesced update. */
+    if (!region && c->q_count) {
+        unsigned idx = (c->q_head + c->q_count - 1) % TB_MPC_EXT_WRITE_Q;
         TbMpcWriteOp *prev = &c->q[idx];
         if (prev->kind == TB_MPC_OP_REPLACE_CLIP && prev->col == col && prev->row == row) {
             free(prev->batch);
@@ -854,7 +854,7 @@ int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint3
         unsigned tail = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
         TbMpcWriteOp *op = &c->q[tail];
         memset(op, 0, sizeof *op);
-        op->kind = TB_MPC_OP_REPLACE_CLIP;
+        op->kind = region ? TB_MPC_OP_REPLACE_REGION : TB_MPC_OP_REPLACE_CLIP;
         op->col = col;
         op->row = row;
         op->if_epoch = if_epoch;
@@ -871,6 +871,18 @@ int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint3
     pthread_mutex_unlock(&c->q_lock);
     if (!ok) free(copy);
     return ok;
+}
+
+int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                                  int64_t del_t0, int64_t del_t1,
+                                  const TbMpcRawNote *notes, uint32_t note_count) {
+    return queue_replace_clip(c, col, row, if_epoch, del_t0, del_t1, notes, note_count, 0);
+}
+
+int tb_mpc_ext_queue_replace_region(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                                    int64_t del_t0, int64_t del_t1,
+                                    const TbMpcRawNote *notes, uint32_t note_count) {
+    return queue_replace_clip(c, col, row, if_epoch, del_t0, del_t1, notes, note_count, 1);
 }
 
 int tb_mpc_ext_active(const TbMpcExt *c) {

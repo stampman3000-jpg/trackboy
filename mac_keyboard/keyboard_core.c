@@ -16,6 +16,7 @@ static int midi(TBKeysSend send, void *ctx, int status, int a, int b) {
 void tbkeys_release(TBKeys *k, TBKeysSend send, void *ctx) {
     for (int i = 0; i < 128; ++i) if (k->held[i] && midi(send, ctx, 0x80, k->held[i] - 1, 0)) k->held[i] = 0;
     tbkeys_shift(k, 0, send, ctx);
+    tbkeys_toggle(k, 0, send, ctx);
 }
 
 static int send_command(int command, TBKeysSend send, void *ctx) {
@@ -24,7 +25,7 @@ static int send_command(int command, TBKeysSend send, void *ctx) {
 }
 
 void tbkeys_command(int command, TBKeysSend send, void *ctx) {
-    if (command >= TB_REMOTE_LEFT && command <= TB_REMOTE_REDO)
+    if (command >= TB_REMOTE_LEFT && command <= TB_REMOTE_TRANSPOSE_DOWN)
         (void)send_command(command, send, ctx);
 }
 
@@ -32,6 +33,12 @@ void tbkeys_shift(TBKeys *k, int held, TBKeysSend send, void *ctx) {
     if (!held && !k->shift_sent) return;
     int command = held ? TB_REMOTE_SHIFT_DOWN : TB_REMOTE_SHIFT_UP;
     if (send_command(command, send, ctx)) k->shift_sent = held != 0;
+}
+
+void tbkeys_toggle(TBKeys *k, int held, TBKeysSend send, void *ctx) {
+    if (!held && !k->toggle_sent) return;
+    int command = held ? TB_REMOTE_TOGGLE_DOWN : TB_REMOTE_TOGGLE_UP;
+    if (send_command(command, send, ctx)) k->toggle_sent = held != 0;
 }
 
 void tbkeys_key(TBKeys *k, int code, int down, int repeated, int allowed, TBKeysSend send, void *ctx) {

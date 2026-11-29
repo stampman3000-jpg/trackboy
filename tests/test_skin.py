@@ -18,10 +18,15 @@ with Image.open(skin / 'sh_cycle_touch.png') as touch:
     assert touch.mode == 'RGBA' and touch.getpixel((0, 0))[3] == 1
     cycle_touch_size = touch.size
 page = defs['GRID|GRID']['componentsData']
-for name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK'):
+for name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK', 'SELECT'):
     buttons = [c for c in page if c['componentData'].get('name') == name and
                grid_mode in c['bounds']['additionalInvalidatingHandles']]
     assert len(buttons) == 1 and buttons[0]['bounds']['acceptsHWFocus'] == 'No'
+select = next(c for c in page if c['componentData'].get('name') == 'SELECT')
+select_def = defs[select['componentData']['type']]
+select_button = next(c['componentData']['data'] for c in select_def['componentsData']
+                     if c['componentData']['type'] == 'Button')
+assert select_button['onImage'] != select_button['offImage']
 for key in ('destination', 'channel', 'advance_by', 'page', 'group', 'pattern'):
     for control in (key, f'{key}_prev', f'{key}_next'):
         hits = [c for c in page if grid_mode in c['bounds']['additionalInvalidatingHandles'] and
@@ -56,6 +61,17 @@ assert len(eu_layer_hits) == 2
 for h in eu_layer_hits:
     _, y, _, bh = map(float, h['bounds']['bounds'].split())
     assert y >= 0 and y + bh <= 628
+scope_hits = [c for c in page if tools_mode in c['bounds']['additionalInvalidatingHandles'] and
+              any(m['value'] == f'Parameter {params["key_scope"]}' for m in c['handle remapping']['map'])]
+assert [h['bounds']['bounds'].split()[2:] for h in eu_layer_hits] == [
+    h['bounds']['bounds'].split()[2:] for h in scope_hits]
+with Image.open(skin / 'sh_seg_key_scope_0_on.png') as scope_on:
+    for option in range(2):
+        with Image.open(skin / f'sh_seg_eu_layer_{option}_on.png') as on, \
+             Image.open(skin / f'sh_seg_eu_layer_{option}_off.png') as off:
+            assert on.size == off.size == scope_on.size
+            assert on.getpixel((10, 2)) == scope_on.getpixel((10, 2))
+            assert on.getpixel((10, 2)) != off.getpixel((10, 2))
 for prefix, count, popup in [('cell', 128, 'popup_step'), ('head', 8, 'popup_track')]:
     for i in range(1, count + 1):
         cell = next(x for x in page if x['componentData']['name'] == f'{prefix} {i}')

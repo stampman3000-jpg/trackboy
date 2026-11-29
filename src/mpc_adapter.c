@@ -97,6 +97,7 @@ typedef struct {
     int native_have_track;
     TbMpcCell native_copied_range[TB_STEPS];
     int native_copied_range_count;
+    uint64_t native_copied_mask, copied_mask;
     int native_have_step;
     uint32_t native_bank_epoch;
     TbViewStore view_store;
@@ -129,7 +130,9 @@ typedef struct {
     int keyboard_nav_pending;
     uint64_t keyboard_nav_at;
     uint64_t keyboard_shift_until_ms;
+    uint64_t keyboard_toggle_until_ms;
     int range_active, range_anchor, range_track, range_slot;
+    int range_is_span, select_mode;
     uint64_t sel_mask;
     int clipboard_notice, clipboard_notice_frames;
     uint64_t created_ms;
@@ -145,7 +148,7 @@ static const char *CHANGED_KEYS[] = {
     "cycle_1", "cycle_2", "cycle_3", "cycle_4", "timing", "pattern", "destination",
     "scale", "root", "swing", "ui_mode", "popup_step", "popup_track", "advance_mode", "advance_by",
     "eu_pulses", "eu_rotate", "eu_note", "eu_velocity", "roll_length", "roll_end_velocity", "key_scope", "input_scale",
-    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "eu_layer", "row_cursor"
+    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "eu_layer", "select_mode", "row_cursor"
 };
 enum { CHANGED_COUNT = (int)(sizeof CHANGED_KEYS / sizeof CHANGED_KEYS[0]) };
 #define CHANGED_ALL ((UINT64_C(1) << CHANGED_COUNT) - 1)
@@ -172,9 +175,21 @@ static int keyboard_shift_active(const Adapter *s) {
     return now && s->keyboard_shift_until_ms >= now;
 }
 
+static int keyboard_toggle_active(const Adapter *s) {
+    uint64_t now = monotonic_ms();
+    return now && s->keyboard_toggle_until_ms >= now;
+}
+
 static void adapter_clear_range(Adapter *s) {
     s->range_active = 0;
+    s->range_is_span = 0;
     s->sel_mask = 0;
+}
+
+static void adapter_reset_selection(Adapter *s) {
+    adapter_clear_range(s);
+    s->select_mode = 0;
+    s->changed |= CHANGED_ALL;
 }
 
 static void adapter_set_range_mask(Adapter *s, int a, int b) {
@@ -189,9 +204,40 @@ static void adapter_set_range_mask(Adapter *s, int a, int b) {
 static uint64_t adapter_selected_mask(const Adapter *s) {
     const TbPattern *p = &s->engine.pattern;
     if (s->range_active && s->range_track == p->selected_track &&
-        s->range_slot == s->engine.active_slot && s->sel_mask)
+        s->range_slot == s->engine.active_slot)
         return s->sel_mask;
     return UINT64_C(1) << p->selected_step;
+}
+
+static void adapter_extend_range(Adapter *s, int row) {
+    TbEngine *e = &s->engine;
+    TbPattern *p = &e->pattern;
+    if (!s->range_active || !s->range_is_span || s->range_track != p->selected_track ||
+        s->range_slot != e->active_slot) {
+        s->range_active = s->range_is_span = 1;
+        s->range_anchor = p->selected_step;
+        s->range_track = p->selected_track;
+        s->range_slot = e->active_slot;
+    }
+    tb_select(e, p->selected_track, row);
+    p->follow = 0;
+    adapter_set_range_mask(s, s->range_anchor, p->selected_step);
+}
+
+static int mask_first(uint64_t mask) {
+    for (int i = 0; i < TB_STEPS; ++i) if (mask & (UINT64_C(1) << i)) return i;
+    return -1;
+}
+
+static int mask_last(uint64_t mask) {
+    for (int i = TB_STEPS - 1; i >= 0; --i) if (mask & (UINT64_C(1) << i)) return i;
+    return -1;
+}
+
+static int mask_count(uint64_t mask) {
+    int count = 0;
+    while (mask) { mask &= mask - 1; ++count; }
+    return count;
 }
 
 static unsigned port_id_check(uint32_t id) {
@@ -403,8 +449,11 @@ static void native_rebuild_visible(Adapter *s) {
 }
 
 static void native_reconcile_cursor(Adapter *s) {
+    int previous_col = s->cursor_mpc_col;
+    int previous_screen_col = s->engine.pattern.selected_track;
     native_rebuild_visible(s);
     if (s->visible_count == 0) {
+        if (previous_col >= 0) adapter_reset_selection(s);
         s->native_sel_col = 0;
         s->col_scroll = 0;
         s->cursor_mpc_col = -1;
@@ -426,6 +475,7 @@ static void native_reconcile_cursor(Adapter *s) {
         s->native_sel_col = limit(s->native_sel_col, 0, (int)s->visible_count - 1);
         s->cursor_mpc_col = (int)s->mpc_snap.lane[s->visible_cols[s->native_sel_col]].mpc_col;
     }
+    if (previous_col >= 0 && previous_col != s->cursor_mpc_col) adapter_reset_selection(s);
     int max_page_scroll = (((int)s->visible_count - 1) / TB_TRACKS) * TB_TRACKS;
     s->col_scroll = (limit(s->col_scroll, 0, max_page_scroll) / TB_TRACKS) * TB_TRACKS;
     if (s->native_sel_col < s->col_scroll || s->native_sel_col >= s->col_scroll + TB_TRACKS) {
@@ -433,6 +483,7 @@ static void native_reconcile_cursor(Adapter *s) {
         if (s->col_scroll > max_page_scroll) s->col_scroll = max_page_scroll;
     }
     s->engine.pattern.selected_track = (uint8_t)limit(s->native_sel_col - s->col_scroll, 0, TB_TRACKS - 1);
+    if (previous_screen_col != s->engine.pattern.selected_track) adapter_reset_selection(s);
 }
 
 static int native_lane_idx_at_screen(const Adapter *s, int screen_col) {
@@ -455,6 +506,7 @@ static int native_selected_lane_idx(const Adapter *s) {
 static void native_select_visible_col(Adapter *s, int vis_idx, int keep_page) {
     if (!s->mpc_snap.connected || s->visible_count == 0) return;
     vis_idx = limit(vis_idx, 0, (int)s->visible_count - 1);
+    if (vis_idx != s->native_sel_col) adapter_reset_selection(s);
     int old_scroll = s->col_scroll;
     s->native_sel_col = vis_idx;
     s->cursor_mpc_col = (int)s->mpc_snap.lane[s->visible_cols[vis_idx]].mpc_col;
@@ -741,7 +793,7 @@ static uint32_t native_lane_to_raw(const TbMpcLane *ml, TbMpcRawNote *out, uint3
 }
 
 static void native_commit_lane_ex(Adapter *s, int ti, const TbMpcLane *next_lane, int sync_length,
-                                  const TbMpcRawNote *extra, uint32_t extra_count) {
+                                  const TbMpcRawNote *extra, uint32_t extra_count, int distinct) {
     if (!s->mpc_snap.connected || ti < 0 || ti >= TB_MPC_EXT_MAX_COLS || !next_lane || !next_lane->valid) return;
     uint8_t prev_len = s->mpc_snap.lane[ti].length;
     s->mpc_snap.lane[ti] = *next_lane;
@@ -756,8 +808,12 @@ static void native_commit_lane_ex(Adapter *s, int ti, const TbMpcLane *next_lane
     int max_len = TB_MPC_EXT_MAX_STEPS;
     if (prev_len > max_len) max_len = prev_len;
     if (next_lane->length > max_len) max_len = next_lane->length;
-    (void)tb_mpc_ext_queue_replace_clip(&s->mpc_ext, next_lane->mpc_col, 0u, s->mpc_snap.epoch,
-                                        0, (int64_t)max_len * 240, raw, cnt);
+    if (distinct)
+        (void)tb_mpc_ext_queue_replace_region(&s->mpc_ext, next_lane->mpc_col, 0u, s->mpc_snap.epoch,
+                                               0, (int64_t)max_len * 240, raw, cnt);
+    else
+        (void)tb_mpc_ext_queue_replace_clip(&s->mpc_ext, next_lane->mpc_col, 0u, s->mpc_snap.epoch,
+                                            0, (int64_t)max_len * 240, raw, cnt);
     s->changed |= CHANGED_ALL;
     if (s->ext_ui_hooks && s->ext_ui_hooks->on_native_edit) {
         TbAdapterCtx ctx = adapter_ctx(s);
@@ -767,7 +823,61 @@ static void native_commit_lane_ex(Adapter *s, int ti, const TbMpcLane *next_lane
 }
 
 static void native_commit_lane(Adapter *s, int ti, const TbMpcLane *next_lane, int sync_length) {
-    native_commit_lane_ex(s, ti, next_lane, sync_length, NULL, 0);
+    native_commit_lane_ex(s, ti, next_lane, sync_length, NULL, 0, 0);
+}
+
+static int native_lane_lossless(const TbMpcLane *lane) {
+    unsigned represented = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        const TbMpcCell *cell = &lane->step[st];
+        if (cell->overflow) return 0;
+        represented += cell->count;
+        for (unsigned v = 0; v < cell->count; ++v)
+            if (cell->voice[v].len_ticks == UINT16_MAX) return 0;
+    }
+    return represented == lane->note_count;
+}
+
+/* One bridge command replaces the enclosing interval, retaining the gaps. */
+static int native_commit_selection(Adapter *s, int ti, const TbMpcLane *next, uint64_t mask) {
+    int first = mask_first(mask), last = mask_last(mask);
+    if (first < 0 || ti < 0 || ti >= TB_MPC_EXT_MAX_COLS || !next->valid) return 0;
+    const TbMpcLane *old = &s->mpc_snap.lane[ti];
+    for (int st = first; st <= last; ++st) {
+        int selected = (mask & (UINT64_C(1) << st)) != 0;
+        if (old->note_count >= TB_MPC_EXT_MAX_NOTES ||
+            (old->step[st].overflow && (!selected || next->step[st].overflow))) {
+            s->clipboard_notice = 9; s->clipboard_notice_frames = 88200;
+            return 0;
+        }
+        if (!selected) for (unsigned v = 0; v < old->step[st].count; ++v) {
+            if (old->step[st].voice[v].len_ticks == UINT16_MAX) {
+                s->clipboard_notice = 9; s->clipboard_notice_frames = 88200;
+                return 0;
+            }
+        }
+    }
+    TbMpcRawNote raw[TB_MPC_EXT_MAX_NOTES];
+    uint32_t count = 0;
+    for (int st = first; st <= last; ++st) {
+        const TbMpcCell *cell = &next->step[st];
+        for (unsigned v = 0; v < cell->count; ++v)
+            native_voice_to_raw(st, &cell->voice[v], &raw[count++]);
+    }
+    int64_t t0, t1, ignored;
+    native_step_range(first, &t0, &ignored);
+    native_step_range(last, &ignored, &t1);
+    if (!tb_mpc_ext_queue_replace_region(&s->mpc_ext, next->mpc_col, 0u, s->mpc_snap.epoch,
+                                          t0, t1, raw, count)) return 0;
+    s->mpc_snap.lane[ti] = *next;
+    s->mpc_snap.lane[ti].has_clip = 1;
+    s->changed |= CHANGED_ALL;
+    if (s->ext_ui_hooks && s->ext_ui_hooks->on_native_edit) {
+        TbAdapterCtx ctx = adapter_ctx(s);
+        s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, 0, 1);
+    }
+    native_capture_slot(s, s->engine.active_slot);
+    return 1;
 }
 
 /* ---- Native rolls -------------------------------------------------------
@@ -899,7 +1009,7 @@ static int native_bake_roll_commit(Adapter *s, const TbStep *oldr, const TbStep 
     if (li < 0 || !native_get_clean_lane(s, li, &next)) return 0;
     int skipped = native_bake_roll(s, &next, st, oldr, newr, extra, &extra_n, 64);
     if (skipped < 0) return 0;
-    native_commit_lane_ex(s, li, &next, 0, extra, extra_n);
+    native_commit_lane_ex(s, li, &next, 0, extra, extra_n, 0);
     return skipped;
 }
 
@@ -973,7 +1083,7 @@ static void switch_native_pattern_cb(void *adapter, int slot) {
     if (s->engine.active_slot == slot) return;
     int old_slot = s->engine.active_slot;
     if (s->mpc_snap.connected) native_capture_slot(s, old_slot);
-    adapter_clear_range(s);
+    adapter_reset_selection(s);
     audition_off(s);
     tb_select_pattern(&s->engine, slot);
     if (s->mpc_snap.connected) native_push_slot(s, slot);
@@ -1063,19 +1173,23 @@ static void midi(void *inst, const uint8_t *m, int n) {
                 s->keyboard_shift_until_ms = now ? now + 1000 : 0;
             } else if (command == TB_REMOTE_SHIFT_UP) {
                 s->keyboard_shift_until_ms = 0;
+            } else if (command == TB_REMOTE_TOGGLE_DOWN) {
+                uint64_t now = monotonic_ms();
+                s->keyboard_toggle_until_ms = now ? now + 1000 : 0;
+            } else if (command == TB_REMOTE_TOGGLE_UP) {
+                s->keyboard_toggle_until_ms = 0;
             } else if (command == TB_REMOTE_CLOSE_POPUP) {
                 set_param(s, "popup_close", "1");
-            } else if (s->ui_mode != 2 && (command == TB_REMOTE_UP || command == TB_REMOTE_DOWN) && keyboard_shift_active(s)) {
+            } else if (s->ui_mode != 2 && (command == TB_REMOTE_TRANSPOSE_UP || command == TB_REMOTE_TRANSPOSE_DOWN)) {
                 TbPattern *p = &s->engine.pattern;
                 TbMpcLane *ml = native_selected_lane(s);
                 if (ml) {
                     const TbMpcCell *mc = &ml->step[p->selected_step];
                     if (mc->count > 0) {
                         int cur = mc->voice[0].note;
-                        int next = limit(cur + (command == TB_REMOTE_UP ? 1 : -1), 0, 127);
+                        int next = limit(cur + (command == TB_REMOTE_TRANSPOSE_UP ? 1 : -1), 0, 127);
                         if (next != cur) {
                             char value[8]; snprintf(value, sizeof value, "%d", next);
-                            adapter_clear_range(s);
                             set_param(s, "pitch", value);
                         }
                     }
@@ -1083,10 +1197,9 @@ static void midi(void *inst, const uint8_t *m, int n) {
                     TbStep *step = &p->track[p->selected_track].step[p->selected_step];
                     if (step->note >= 0) {
                         int current = tb_pattern_step_pitch(p, p->selected_track, step);
-                        int next = limit(current + (command == TB_REMOTE_UP ? 1 : -1), 0, 127);
+                        int next = limit(current + (command == TB_REMOTE_TRANSPOSE_UP ? 1 : -1), 0, 127);
                         if (next != current) {
                             char value[8]; snprintf(value, sizeof value, "%d", next);
-                            adapter_clear_range(s);
                             set_param(s, "pitch", value);
                         }
                     }
@@ -1095,6 +1208,14 @@ static void midi(void *inst, const uint8_t *m, int n) {
                 return;
             } else if (command == TB_REMOTE_OPEN_STEP) {
                 set_param(s, "popup_step", "1");
+            } else if (command == TB_REMOTE_SELECT_ALL) {
+                s->range_active = 1; s->range_is_span = 0;
+                s->range_track = s->engine.pattern.selected_track;
+                s->range_slot = s->engine.active_slot;
+                s->range_anchor = s->engine.pattern.selected_step;
+                s->sel_mask = UINT64_MAX; s->changed |= CHANGED_ALL;
+            } else if (command == TB_REMOTE_CUT) {
+                set_param(s, "cut_step", "1");
             } else if (command == TB_REMOTE_UNDO || command == TB_REMOTE_REDO) {
                 set_param(s, command == TB_REMOTE_UNDO ? "undo" : "redo", "1");
             } else if (command >= TB_REMOTE_CLEAR && command <= TB_REMOTE_PASTE) {
@@ -1103,13 +1224,23 @@ static void midi(void *inst, const uint8_t *m, int n) {
             } else if (command >= TB_REMOTE_LEFT && command <= TB_REMOTE_DOWN) {
                 int track_delta = (command == TB_REMOTE_RIGHT) - (command == TB_REMOTE_LEFT);
                 int row_delta = (command == TB_REMOTE_DOWN) - (command == TB_REMOTE_UP);
+                if (row_delta && keyboard_shift_active(s)) {
+                    int row = limit(s->engine.pattern.selected_step + row_delta, 0, TB_STEPS - 1);
+                    if (row != s->engine.pattern.selected_step) adapter_extend_range(s, row);
+                    s->selection_age = 0; s->changed |= CHANGED_ALL;
+                    return;
+                }
+                int previous_track = s->engine.pattern.selected_track;
                 if (s->mpc_snap.connected && track_delta != 0) {
                     native_select_visible_col(s, s->native_sel_col + track_delta, 1);
                     if (row_delta != 0) tb_navigate(&s->engine, 0, row_delta);
                 } else {
                     tb_navigate(&s->engine, track_delta, row_delta);
                 }
-                adapter_clear_range(s); s->selection_age = 0;
+                if (!s->mpc_snap.connected && previous_track != s->engine.pattern.selected_track)
+                    adapter_reset_selection(s);
+                else adapter_clear_range(s);
+                s->selection_age = 0;
                 s->changed |= CHANGED_ALL;
             }
         } else s->keyboard_nav_pending = 0;
@@ -1211,28 +1342,37 @@ static TbStep *selected(Adapter *s) {
 
 static void select_cell(Adapter *s, int track, int row) {
     TbEngine *e = &s->engine; TbPattern *p = &e->pattern;
+    int track_changed = s->mpc_snap.connected ? s->col_scroll + track != s->native_sel_col : track != p->selected_track;
     if (s->mpc_snap.connected) {
         int li = native_lane_idx_at_screen(s, track);
         if (li < 0) return; /* ignore taps on empty slots beyond project tracks */
         s->native_sel_col = s->col_scroll + track;
         s->cursor_mpc_col = (int)s->mpc_snap.lane[li].mpc_col;
     }
-    int extend = keyboard_shift_active(s) && s->ui_mode == 0 &&
-                 track == p->selected_track;
+    if (track_changed) adapter_reset_selection(s);
+    int same_track = !track_changed;
+    int extend = keyboard_shift_active(s) && s->ui_mode == 0 && same_track;
+    int toggle = !extend && !track_changed && s->ui_mode == 0 && (s->select_mode || keyboard_toggle_active(s));
     if (extend) {
-        if (!s->range_active || s->range_track != track || s->range_slot != e->active_slot) {
-            s->range_active = 1; s->range_anchor = p->selected_step;
-            s->range_track = track; s->range_slot = e->active_slot;
-        }
-    } else adapter_clear_range(s);
-    tb_select(e, track, row);
-    if (extend) adapter_set_range_mask(s, s->range_anchor, p->selected_step);
+        adapter_extend_range(s, row);
+    } else if (toggle) {
+        uint64_t mask = same_track ? adapter_selected_mask(s) : 0;
+        mask ^= UINT64_C(1) << row;
+        s->range_active = 1; s->range_is_span = 0;
+        s->range_track = track; s->range_slot = e->active_slot; s->sel_mask = mask;
+        if (mask && !(mask & (UINT64_C(1) << row))) row = mask_first(mask);
+        tb_select(e, track, row);
+        s->range_anchor = p->selected_step;
+    } else {
+        adapter_clear_range(s);
+        tb_select(e, track, row);
+    }
     s->selection_age = 0; s->changed |= CHANGED_ALL;
 }
 
 static int span_on(const Adapter *s, uint64_t *mask) {
     *mask = adapter_selected_mask(s);
-    return (*mask & (*mask - 1)) != 0;
+    return *mask != (UINT64_C(1) << s->engine.pattern.selected_step);
 }
 
 static int mask_bit(uint64_t mask, int st) {
@@ -1278,6 +1418,10 @@ static int apply_span_roll(Adapter *s, int which, int v) {
     if (native) {
         li = native_selected_lane_idx(s);
         if (li < 0 || !native_get_clean_lane(s, li, &next)) return 1;
+        if (!native_lane_lossless(&next)) {
+            s->clipboard_notice = 9; s->clipboard_notice_frames = 88200;
+            return 1;
+        }
     }
     int any = 0;
     for (int st = 0; st < TB_STEPS; ++st) {
@@ -1310,7 +1454,7 @@ static int apply_span_roll(Adapter *s, int which, int v) {
         int skipped = native_bake_roll(s, &next, st, &before, &tr->step[st], extra, &extra_n, 64);
         if (skipped >= 0) baked = 1;
     }
-    if (baked) native_commit_lane_ex(s, li, &next, 0, extra, extra_n);
+    if (baked) native_commit_lane_ex(s, li, &next, 0, extra, extra_n, 1);
     s->changed |= CHANGED_ALL;
     return 1;
 }
@@ -1345,7 +1489,7 @@ static int apply_span_pitch(Adapter *s, int v) {
                 changed = 1;
             }
         }
-        if (changed) native_commit_lane(s, li, &next, 0);
+        if (changed) (void)native_commit_selection(s, li, &next, mask);
         return 1;
     }
     TbStep *step = &tr->step[p->selected_step];
@@ -1396,7 +1540,7 @@ static int apply_span_velocity(Adapter *s, int v) {
                 changed = 1;
             }
         }
-        if (changed) native_commit_lane(s, li, &next, 0);
+        if (changed) (void)native_commit_selection(s, li, &next, mask);
         return 1;
     }
     {
@@ -1443,7 +1587,7 @@ static int apply_span_gate(Adapter *s, int v) {
                 changed = 1;
             }
         }
-        if (changed) native_commit_lane(s, li, &next, 0);
+        if (changed) (void)native_commit_selection(s, li, &next, mask);
         return 1;
     }
     {
@@ -1491,7 +1635,7 @@ static int apply_span_timing(Adapter *s, int v) {
             *mc = rebuilt;
             changed = 1;
         }
-        if (changed) native_commit_lane(s, li, &next, 0);
+        if (changed) (void)native_commit_selection(s, li, &next, mask);
         return 1;
     }
     {
@@ -1534,6 +1678,64 @@ static int apply_span_period(Adapter *s, int v) {
     return 1;
 }
 
+static int adapter_copy_selected(Adapter *s) {
+    TbPattern *p = &s->engine.pattern;
+    uint64_t mask = adapter_selected_mask(s);
+    int first = mask_first(mask), last = mask_last(mask);
+    if (first < 0) return 0;
+    int count = last - first + 1;
+    if (s->mpc_snap.connected) {
+        int li = native_selected_lane_idx(s);
+        TbMpcLane clean;
+        if (li < 0 || !native_get_clean_lane(s, li, &clean)) return 0;
+        for (int st = first; st <= last; ++st) {
+            if (mask_bit(mask, st) && clean.step[st].overflow) {
+                s->clipboard_notice = 9; s->clipboard_notice_frames = 88200;
+                return 0;
+            }
+        }
+        for (int i = 0; i < count; ++i) s->native_copied_range[i] = clean.step[first + i];
+        s->native_copied_range_count = count;
+        s->native_copied_mask = mask >> first;
+        s->native_have_step = 1;
+    } else {
+        if (!tb_copy_range(&s->engine, p->selected_track, first, last)) return 0;
+        s->copied_mask = mask >> first;
+    }
+    s->clipboard_notice = 1; s->clipboard_notice_frames = 88200;
+    return 1;
+}
+
+static void adapter_clear_selected(Adapter *s) {
+    TbEngine *e = &s->engine;
+    TbPattern *p = &e->pattern;
+    uint64_t mask = adapter_selected_mask(s);
+    if (!mask) return;
+    if (s->mpc_snap.connected) {
+        int li = native_selected_lane_idx(s), changed = 0;
+        TbMpcLane next;
+        if (li < 0 || !native_get_clean_lane(s, li, &next)) return;
+        for (int st = 0; st < TB_STEPS; ++st) {
+            if (!mask_bit(mask, st) || (!next.step[st].count && !next.step[st].overflow)) continue;
+            memset(&next.step[st], 0, sizeof next.step[st]);
+            for (int v = 0; v < TB_MPC_EXT_MAX_VOICES; ++v) next.step[st].voice[v].note = -1;
+            changed = 1;
+        }
+        if (changed) (void)native_commit_selection(s, li, &next, mask);
+        return;
+    }
+    TbStep empty;
+    memset(&empty, 0, sizeof empty); empty.note = TB_REST;
+    int changed = 0;
+    for (int st = 0; st < TB_STEPS; ++st) {
+        TbStep *step = &p->track[p->selected_track].step[st];
+        if (!mask_bit(mask, st) || !memcmp(step, &empty, sizeof empty)) continue;
+        if (!changed) tb_checkpoint(e);
+        *step = empty; changed = 1;
+    }
+    if (changed) s->changed |= CHANGED_ALL;
+}
+
 static void set_param(void *inst, const char *key, const char *val) {
     Adapter *s = inst;
     if (!s || !key || !val) return;
@@ -1557,6 +1759,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             native_select_visible_col(s, s->col_scroll + cell, 1);
             return;
         }
+        if (cell != p->selected_track) adapter_reset_selection(s);
         adapter_clear_range(s);
         int page = p->page;
         tb_select(e, cell, p->selected_step); p->page = (uint8_t)page; s->changed |= CHANGED_ALL;
@@ -1569,6 +1772,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             native_select_visible_col(s, s->col_scroll + scr, 1);
             return;
         }
+        if (scr != p->selected_track) adapter_reset_selection(s);
         adapter_clear_range(s);
         int page = p->page;
         tb_select(e, scr, p->selected_step);
@@ -1585,21 +1789,15 @@ static void set_param(void *inst, const char *key, const char *val) {
         v = limit(v, 0, TB_STEPS - 1);
         if (p->selected_step != v) {
             int extend = !strcmp(key, "row_cursor_extend");
-            if (extend) {
-                if (!s->range_active || s->range_track != p->selected_track || s->range_slot != e->active_slot) {
-                    s->range_active = 1;
-                    s->range_anchor = p->selected_step;
-                    s->range_track = p->selected_track;
-                    s->range_slot = e->active_slot;
-                }
-            } else adapter_clear_range(s);
-            tb_select(e, p->selected_track, v); p->follow = 0;
-            if (extend) adapter_set_range_mask(s, s->range_anchor, p->selected_step);
+            if (extend) adapter_extend_range(s, v);
+            else { adapter_clear_range(s); tb_select(e, p->selected_track, v); p->follow = 0; }
             s->changed |= CHANGED_NO_CURSOR;
         }
     } else if (!strcmp(key, "ui_mode")) {
         v = limit(v, 0, 2);
         if (s->ui_mode != v) { s->ui_mode = v; s->changed |= CHANGED_ALL; }
+    } else if (!strcmp(key, "select_mode")) {
+        if (s->select_mode != (v != 0)) { s->select_mode = v != 0; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "track_page")) {
         v = limit(v, 0, 1);
         if (s->track_page != v) { s->track_page = v; s->changed |= CHANGED_ALL; }
@@ -1911,7 +2109,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
         v = limit(v, 0, 1);
         if (p->selected_track / 4 != v) {
-            adapter_clear_range(s);
+            adapter_reset_selection(s);
             int page = p->page;
             tb_select(e, v * 4 + p->selected_track % 4, p->selected_step);
             p->page = (uint8_t)page; s->changed |= CHANGED_ALL;
@@ -1931,7 +2129,7 @@ static void set_param(void *inst, const char *key, const char *val) {
         }
         v = limit(v, 1, TB_TRACKS) - 1;
         if (p->selected_track != v) {
-            adapter_clear_range(s);
+            adapter_reset_selection(s);
             int page = p->page;
             tb_select(e, v, p->selected_step); p->page = (uint8_t)page; s->changed |= CHANGED_ALL;
         }
@@ -1942,14 +2140,7 @@ static void set_param(void *inst, const char *key, const char *val) {
     }
     else if (!strcmp(key, "audition")) { p->audition = v != 0; if (!v) audition_off(s); }
     else if (!strcmp(key, "clear") && v) {
-        if (s->mpc_snap.connected) {
-            TbMpcLane *ml = native_selected_lane(s);
-            if (ml && ml->step[p->selected_step].count > 0) {
-                native_commit_cell(s, ml, p->selected_step, NULL);
-            }
-            return;
-        }
-        tb_clear(e); s->changed |= CHANGED_ALL;
+        adapter_clear_selected(s);
     }
     else if (!strcmp(key, "off") && v) { tb_note_off_step(e); s->changed |= CHANGED_ALL; }
     else if (!strcmp(key, "defaults") && v) {
@@ -1959,53 +2150,45 @@ static void set_param(void *inst, const char *key, const char *val) {
             step->hits = step->rate = step->period = step->offset = step->cycles = 0;
             step->roll_length = step->roll_end_velocity = 0; s->changed |= CHANGED_ALL;
         }
-    } else if (!strcmp(key, "undo") && v) { adapter_clear_range(s); if (tb_undo(e)) s->changed |= CHANGED_ALL; }
-    else if (!strcmp(key, "redo") && v) { adapter_clear_range(s); if (tb_redo(e)) s->changed |= CHANGED_ALL; }
-    else if (!strcmp(key, "copy_step") && v) {
-        if (s->mpc_snap.connected) {
-            int li = native_selected_lane_idx(s);
-            TbMpcLane clean;
-            if (li >= 0 && native_get_clean_lane(s, li, &clean)) {
-                int a = p->selected_step, b = p->selected_step;
-                if (s->range_active && s->range_track == p->selected_track && s->range_slot == e->active_slot) {
-                    a = s->range_anchor < p->selected_step ? s->range_anchor : p->selected_step;
-                    b = s->range_anchor > p->selected_step ? s->range_anchor : p->selected_step;
-                }
-                int cnt = b - a + 1;
-                if (cnt > TB_STEPS) cnt = TB_STEPS;
-                for (int i = 0; i < cnt; ++i) s->native_copied_range[i] = clean.step[a + i];
-                s->native_copied_range_count = cnt;
-                s->native_have_step = 1;
-                s->clipboard_notice = 1; s->clipboard_notice_frames = 88200;
-            }
-            return;
-        }
-        if (s->range_active && s->range_track == p->selected_track && s->range_slot == e->active_slot)
-            (void)tb_copy_range(e, p->selected_track, s->range_anchor, p->selected_step);
-        else tb_copy_step(e);
-        s->clipboard_notice = 1; s->clipboard_notice_frames = 88200;
+    } else if ((!strcmp(key, "undo") || !strcmp(key, "redo")) && v) {
+        int track = p->selected_track;
+        adapter_clear_range(s);
+        int changed = !strcmp(key, "undo") ? tb_undo(e) : tb_redo(e);
+        if (changed && track != p->selected_track) adapter_reset_selection(s);
+        if (changed) s->changed |= CHANGED_ALL;
+    }
+    else if (!strcmp(key, "copy_step") && v) { (void)adapter_copy_selected(s); }
+    else if (!strcmp(key, "cut_step") && v) {
+        if (adapter_copy_selected(s)) adapter_clear_selected(s);
     }
     else if (!strcmp(key, "paste_step") && v) {
         if (s->mpc_snap.connected) {
+            s->clipboard_notice = 0;
             int pasted = 0;
             int li = native_selected_lane_idx(s);
             TbMpcLane next;
             if (li >= 0 && s->native_have_step && s->native_copied_range_count > 0 &&
                 native_get_clean_lane(s, li, &next)) {
                 if (p->selected_step + s->native_copied_range_count <= TB_STEPS) {
-                    for (int i = 0; i < s->native_copied_range_count; ++i) {
-                        next.step[p->selected_step + i] = s->native_copied_range[i];
-                    }
-                    native_commit_lane(s, li, &next, 0);
-                    pasted = 1;
+                    for (int i = 0; i < s->native_copied_range_count; ++i)
+                        if (mask_bit(s->native_copied_mask, i)) next.step[p->selected_step + i] = s->native_copied_range[i];
+                    pasted = native_commit_selection(s, li, &next, s->native_copied_mask << p->selected_step);
                 }
             }
-            s->clipboard_notice = pasted ? 2 : s->native_have_step ? 3 : 4;
+            if (s->clipboard_notice != 9 || pasted) s->clipboard_notice = pasted ? 2 : s->native_have_step ? 3 : 4;
             s->clipboard_notice_frames = 88200;
             if (pasted) { adapter_clear_range(s); s->changed |= CHANGED_ALL; }
             return;
         }
-        int pasted = tb_paste_range(e, p->selected_track, p->selected_step);
+        int pasted = e->have_step && e->copied_range_count > 0 &&
+                     p->selected_step <= TB_STEPS - e->copied_range_count;
+        int changed = 0;
+        if (pasted) for (int i = 0; i < e->copied_range_count; ++i) {
+            TbStep *target = &p->track[p->selected_track].step[p->selected_step + i];
+            if (!mask_bit(s->copied_mask, i) || !memcmp(target, &e->copied_range[i], sizeof *target)) continue;
+            if (!changed) tb_checkpoint(e);
+            *target = e->copied_range[i]; changed = 1;
+        }
         s->clipboard_notice = pasted ? 2 : e->have_step ? 3 : 4;
         s->clipboard_notice_frames = 88200;
         if (pasted) { adapter_clear_range(s); s->changed |= CHANGED_ALL; }
@@ -2149,19 +2332,19 @@ static void set_param(void *inst, const char *key, const char *val) {
     else if (!strcmp(key, "nav_left") && v) {
         adapter_clear_range(s);
         if (s->mpc_snap.connected) native_select_visible_col(s, s->native_sel_col - 1, 1);
-        else { tb_navigate(e, -1, 0); s->changed |= CHANGED_ALL; }
+        else { if (p->selected_track > 0) adapter_reset_selection(s); tb_navigate(e, -1, 0); s->changed |= CHANGED_ALL; }
     }
     else if (!strcmp(key, "nav_right") && v) {
         adapter_clear_range(s);
         if (s->mpc_snap.connected) native_select_visible_col(s, s->native_sel_col + 1, 1);
-        else { tb_navigate(e, 1, 0); s->changed |= CHANGED_ALL; }
+        else { if (p->selected_track < TB_TRACKS - 1) adapter_reset_selection(s); tb_navigate(e, 1, 0); s->changed |= CHANGED_ALL; }
     }
     else if (!strcmp(key, "state")) {
         uint32_t saved_id = 0;
         int wrapped = !strncmp(val, "TBP:", 4);
         if (wrapped && !parse_port_envelope(val, &saved_id)) return;
         if (tb_load(e, wrapped ? val + 16 : val)) {
-            adapter_clear_range(s);
+            adapter_reset_selection(s);
             audition_off(s);
             if (wrapped && !assign_port_identity(s, saved_id)) s->port_conflict = 1;
             s->changed |= CHANGED_ALL;
@@ -2362,6 +2545,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     }
     if (!strcmp(key, "pitch")) return snprintf(buf, n, "%d", step->note >= 0 ? tb_pattern_step_pitch(p, p->selected_track, step) : 60);
     if (!strcmp(key, "ui_mode")) return snprintf(buf, n, "%d", s->ui_mode);
+    if (!strcmp(key, "select_mode")) return snprintf(buf, n, "%d", s->select_mode);
     if (!strcmp(key, "track_page")) return snprintf(buf, n, "%d", s->track_page);
     if (!strcmp(key, "screen_mode")) return snprintf(buf, n, "%d", s->ui_mode == 2 ? 2 + s->track_page : s->ui_mode);
     if (!strcmp(key, "bridge_missing")) {
@@ -2480,6 +2664,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             const TbMpcLane *sel = sel_li >= 0 ? &s->mpc_snap.lane[sel_li] : NULL;
             if (sel) {
                 if (s->range_active && s->range_track == p->selected_track && s->range_slot == s->engine.active_slot) {
+                    if (!s->range_is_span) return snprintf(buf, n, "%.8s  %d STEPS", sel->track_name, mask_count(s->sel_mask));
                     int lo = s->range_anchor < p->selected_step ? s->range_anchor : p->selected_step;
                     int hi = s->range_anchor > p->selected_step ? s->range_anchor : p->selected_step;
                     return snprintf(buf, n, "%.8s  ROWS %02d-%02d", sel->track_name, lo + 1, hi + 1);
@@ -2488,6 +2673,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             }
         }
         if (s->range_active && s->range_track == p->selected_track && s->range_slot == s->engine.active_slot) {
+            if (!s->range_is_span) return snprintf(buf, n, "T%d  %d STEPS", p->selected_track + 1, mask_count(s->sel_mask));
             int lo = s->range_anchor < p->selected_step ? s->range_anchor : p->selected_step;
             int hi = s->range_anchor > p->selected_step ? s->range_anchor : p->selected_step;
             return snprintf(buf, n, "T%d  ROWS %02d-%02d", p->selected_track + 1, lo + 1, hi + 1);
@@ -2496,7 +2682,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     }
     if (!strcmp(key, "port_status")) {
         if (s->clipboard_notice_frames > 0) {
-            int step_cnt = s->mpc_snap.connected ? s->native_copied_range_count : s->engine.copied_range_count;
+            int step_cnt = mask_count(s->mpc_snap.connected ? s->native_copied_mask : s->copied_mask);
             if (s->clipboard_notice == 1) return snprintf(buf, n, "COPIED %d STEP%s", step_cnt, step_cnt == 1 ? "" : "S");
             if (s->clipboard_notice == 2) return snprintf(buf, n, "PASTED %d STEP%s", step_cnt, step_cnt == 1 ? "" : "S");
             if (s->clipboard_notice == 3) return snprintf(buf, n, "PASTE: OUT OF ROWS");
@@ -2505,6 +2691,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             if (s->clipboard_notice == 6) return snprintf(buf, n, "PATTERN PASTED");
             if (s->clipboard_notice == 7) return snprintf(buf, n, "COPY A PATTERN FIRST");
             if (s->clipboard_notice == 8) return snprintf(buf, n, "EUCLID: %d FULL SKIPPED", s->eu_skips);
+            if (s->clipboard_notice == 9) return snprintf(buf, n, "NATIVE EDIT UNSAFE - CHECK CLIP");
         }
         if (s->mpc_snap.connected) {
             int sel_li = native_selected_lane_idx(s);
@@ -2609,6 +2796,7 @@ static void song_pos(void *inst, double ppq, double bpm, int playing, int frames
     unsigned old_page = s->engine.pattern.page;
     unsigned old_slot = s->engine.active_slot;
     tb_process(&s->engine, &c);
+    if (old_slot != s->engine.active_slot) adapter_reset_selection(s);
     if (old_page != s->engine.pattern.page || old_slot != s->engine.active_slot) s->changed |= CHANGED_ALL;
     if (s->ext_ui_hooks && s->ext_ui_hooks->on_song_pos) {
         TbAdapterCtx ctx = adapter_ctx(s);

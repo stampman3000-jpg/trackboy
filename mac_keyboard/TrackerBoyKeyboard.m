@@ -58,6 +58,13 @@ static CGEventRef keyboardEvent(CGEventTapProxy proxy, CGEventType type, CGEvent
         if (code == 6) [app editingCommand:shift ? TB_REMOTE_REDO : TB_REMOTE_UNDO];
         else if (!shift && code == 8) [app editingCommand:TB_REMOTE_COPY];
         else if (!shift && code == 9) [app editingCommand:TB_REMOTE_PASTE];
+        else if (!shift && code == 0) [app editingCommand:TB_REMOTE_SELECT_ALL];
+        else if (!shift && code == 7) [app editingCommand:TB_REMOTE_CUT];
+    } else if (viewerIsFront() && type == kCGEventKeyDown &&
+               (flags & kCGEventFlagMaskAlternate) && !command && !shift &&
+               !(flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl))) {
+        if (code == 126) [app editingCommand:TB_REMOTE_TRANSPOSE_UP];
+        else if (code == 125) [app editingCommand:TB_REMOTE_TRANSPOSE_DOWN];
     }
     extern void tb_keyboard_dispatch(KeyboardApp *, int, int, int, int);
     tb_keyboard_dispatch(app, code, type == kCGEventKeyDown, repeated, viewerIsFront() && !modifiers);
@@ -96,6 +103,9 @@ static CGEventRef keyboardEvent(CGEventTapProxy proxy, CGEventType type, CGEvent
     CGEventFlags others = kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate;
     BOOL held = armed && front && (flags & kCGEventFlagMaskShift) && !(flags & others);
     tbkeys_shift(&keys, held, sendMIDI, (__bridge void *)self);
+    BOOL toggle = armed && front && (flags & kCGEventFlagMaskCommand) &&
+        !(flags & (kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate));
+    tbkeys_toggle(&keys, toggle, sendMIDI, (__bridge void *)self);
 }
 - (void)updateStatus {
     NSString *octave = [NSString stringWithFormat:@"C%d", keys.base / 12 - 2];
@@ -158,16 +168,16 @@ static CGEventRef keyboardEvent(CGEventTapProxy proxy, CGEventType type, CGEvent
     [menu addItemWithTitle:@"Quit TrackerBoy Keyboard" action:@selector(quitApp:) keyEquivalent:@""];
     for (NSMenuItem *item in menu.itemArray) if (item.action) item.target = self;
     self.statusItem.menu = menu;
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,560,324)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,560,348)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
     self.window.title = @"TrackerBoy Keyboard"; self.window.delegate = self; [self.window center];
     NSView *view = self.window.contentView;
     NSTextField *title=[NSTextField labelWithString:@"Computer keys for TrackerBoy"];
-    title.font=[NSFont boldSystemFontOfSize:20]; title.frame=NSMakeRect(24,274,510,26); [view addSubview:title];
+    title.font=[NSFont boldSystemFontOfSize:20]; title.frame=NSMakeRect(24,298,510,26); [view addSubview:title];
     NSTextField *body=[NSTextField wrappingLabelWithString:
-        @"1. Select REMOTE as the TrackerBoy MPC track’s MIDI input.\n2. Enable here, then bring Remote Screen Viewer to the front.\n3. AWSEDFTGYHUJKOL play notes; Z/X change octave.\n   Arrows move; Shift-Up/Down changes pitch; Shift-click selects.\n   Enter opens the step; Esc closes; Delete clears.\n   ⌘C/⌘V copy/paste; ⌘Z/⇧⌘Z undo/redo.\n\nEnable only while editing TrackerBoy: keys remain visible to the viewer."];
-    body.frame=NSMakeRect(24,105,512,154); body.font=[NSFont systemFontOfSize:14]; [view addSubview:body];
+        @"1. Select REMOTE as the TrackerBoy MPC track’s MIDI input.\n2. Enable here, then bring Remote Screen Viewer to the front.\n3. AWSEDFTGYHUJKOL play notes; Z/X change octave.\n   Shift-arrows/Shift-click select ranges; ⌘-click toggles steps.\n   Option-Up/Down transposes; Enter opens; Esc closes.\n   Delete clears; ⌘A selects all; ⌘X cuts; ⌘C/⌘V copy/paste.\n   ⌘Z/⇧⌘Z undo/redo in MIDI mode.\n\nEnable only while editing TrackerBoy: keys remain visible to the viewer."];
+    body.frame=NSMakeRect(24,105,512,178); body.font=[NSFont systemFontOfSize:14]; [view addSubview:body];
     self.statusLabel=[NSTextField wrappingLabelWithString:@""]; self.statusLabel.frame=NSMakeRect(24,64,512,32); self.statusLabel.font=[NSFont systemFontOfSize:12]; [view addSubview:self.statusLabel];
     self.toggleButton=[NSButton buttonWithTitle:@"Enable Keyboard" target:self action:@selector(toggleKeyboard:)];
     self.toggleButton.frame=NSMakeRect(24,20,165,32); self.toggleButton.bezelStyle=NSBezelStyleRounded; [view addSubview:self.toggleButton];

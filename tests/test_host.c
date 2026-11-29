@@ -618,34 +618,32 @@ int main(void) {
           type(6) == 6 && note(6) == 64 && type(7) == 7 && note(7) == 64);
     fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
-    /* Shift-arrow pitch editing uses the selected note's scale, is undoable,
+    /* Option-arrow pitch editing uses the selected note's scale, is undoable,
      * and cannot accidentally turn a rest into a note. */
     fx = VSTPluginMain(master); CHECK(fx);
     fx->setParameter(fx, param("advance"), 0);
     input(fx, 0x90, 60, 95);
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 8);  /* Shift down */
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 3);  /* Up */
+    keyboard(fx, TB_REMOTE_TRANSPOSE_UP);
     display(fx, "cell_1", text); CHECK(strstr(text, "C#3"));
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 4);  /* Down */
+    keyboard(fx, TB_REMOTE_TRANSPOSE_DOWN);
     display(fx, "cell_1", text); CHECK(strstr(text, "C3"));
     fx->setParameter(fx, param("undo"), 1);
     display(fx, "cell_1", text); CHECK(strstr(text, "C#3"));
     fx->setParameter(fx, param("scale"), 1.0f / 6.0f); /* C major */
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 3);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_UP);
     display(fx, "cell_1", text); CHECK(strstr(text, "D3"));
     fx->setParameter(fx, param("cell_9"), 1);
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 3);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_UP);
     display(fx, "cell_9", text); CHECK(strstr(text, "---"));
     fx->setParameter(fx, param("scale"), 0); /* chromatic at the MIDI limits */
     input(fx, 0x90, 0, 95);
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 4);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_DOWN);
     display(fx, "cell_9", text); CHECK(strstr(text, "C-2"));
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 3);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_UP);
     display(fx, "cell_9", text); CHECK(strstr(text, "C#-2"));
     input(fx, 0x90, 127, 95);
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 3);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_UP);
     display(fx, "cell_9", text); CHECK(strstr(text, "G8"));
-    input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 9);  /* Shift up */
     input(fx, 0xb0, 119, 92); input(fx, 0xb0, 119, 3);
     display(fx, "selected", text); CHECK(!strcmp(text, "T1  ROW 01"));
     fx->dispatcher(fx, 1, 0, 0, NULL, 0);
@@ -693,11 +691,9 @@ int main(void) {
     keyboard(fx, TB_REMOTE_OPEN_STEP);
     for (int i=0; i<24; ++i) process(fx); /* echoes keep the dock open */
     CHECK(fx->getParameter(fx, param("screen_mode")) > .32f && fx->getParameter(fx, param("screen_mode")) < .34f);
-    keyboard(fx, TB_REMOTE_SHIFT_DOWN);
-    keyboard(fx, TB_REMOTE_UP);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_UP);
     display(fx, "cell_3", text); CHECK(strstr(text, "C#3"));
-    keyboard(fx, TB_REMOTE_DOWN);
-    keyboard(fx, TB_REMOTE_SHIFT_UP);
+    keyboard(fx, TB_REMOTE_TRANSPOSE_DOWN);
     fx->setParameter(fx, param("timing"), 0.25f);
     fx->setParameter(fx, param("roll_length"), 2.0f/64.0f);
     fx->setParameter(fx, param("period"), 0.25f);
@@ -1050,6 +1046,106 @@ int main(void) {
     struct timespec shift_timeout = {1, 100000000}; nanosleep(&shift_timeout, NULL);
     fx->setParameter(fx, param("cell_51"), 1);
     display(fx, "selected", text); CHECK(!strcmp(text, "T3  ROW 07"));
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+
+    /* Individual selection keeps gaps intact through edits, copy, cut and undo. */
+    fx = VSTPluginMain(master); CHECK(fx);
+    fx->setParameter(fx, param("advance"), 0);
+    fx->setParameter(fx, param("cell_1"), 1); input(fx, 0x90, 60, 80);
+    fx->setParameter(fx, param("cell_9"), 1); input(fx, 0x90, 62, 90);
+    fx->setParameter(fx, param("cell_17"), 1); input(fx, 0x90, 64, 100);
+    fx->setParameter(fx, param("cell_10"), 1); input(fx, 0x90, 65, 110);
+    fx->setParameter(fx, param("cell_1"), 1);
+    fx->setParameter(fx, param("select_mode"), 1);
+    CHECK(fx->getParameter(fx, param("select_mode")) == 1);
+    fx->setParameter(fx, param("cell_17"), 1);
+    fx->setParameter(fx, param("cell_9"), 1);
+    CHECK(fx->getParameter(fx, param("cell_9")) == 1);
+    fx->setParameter(fx, param("cell_9"), 1);
+    CHECK(fx->getParameter(fx, param("cell_1")) == 1);
+    CHECK(fx->getParameter(fx, param("cell_9")) == 0);
+    CHECK(fx->getParameter(fx, param("cell_17")) == 1);
+    fx->setParameter(fx, param("velocity"), 1);
+    display(fx, "cell_1", text); CHECK(strstr(text, "127"));
+    display(fx, "cell_9", text); CHECK(strstr(text, "090"));
+    display(fx, "cell_17", text); CHECK(strstr(text, "127"));
+    keyboard(fx, TB_REMOTE_UNDO);
+    display(fx, "cell_1", text); CHECK(strstr(text, "080"));
+    display(fx, "cell_17", text); CHECK(strstr(text, "100"));
+    fx->setParameter(fx, param("cell_17"), 1); /* add row 3 back to row 1 */
+    keyboard(fx, TB_REMOTE_COPY);
+    display(fx, "port_status", text); CHECK(!strcmp(text, "COPIED 2 STEPS"));
+    keyboard(fx, TB_REMOTE_CUT);
+    display(fx, "cell_1", text); CHECK(strstr(text, "---"));
+    display(fx, "cell_9", text); CHECK(strstr(text, "D3"));
+    display(fx, "cell_17", text); CHECK(strstr(text, "---"));
+    keyboard(fx, TB_REMOTE_UNDO);
+    display(fx, "cell_1", text); CHECK(strstr(text, "C3"));
+    display(fx, "cell_17", text); CHECK(strstr(text, "E3"));
+    fx->setParameter(fx, param("cell_2"), 1); /* track change turns SELECT off */
+    CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+    for (int i = 0; i < 24; ++i) process(fx);
+    CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+    keyboard(fx, TB_REMOTE_PASTE);
+    display(fx, "cell_2", text); CHECK(strstr(text, "C3"));
+    display(fx, "cell_10", text); CHECK(strstr(text, "F3")); /* untouched gap */
+    display(fx, "cell_18", text); CHECK(strstr(text, "E3"));
+    keyboard(fx, TB_REMOTE_UNDO);
+    display(fx, "cell_2", text); CHECK(strstr(text, "---"));
+    display(fx, "cell_10", text); CHECK(strstr(text, "F3"));
+    keyboard(fx, TB_REMOTE_SELECT_ALL);
+    CHECK(fx->getParameter(fx, param("cell_2")) == 1);
+    CHECK(fx->getParameter(fx, param("cell_122")) == 1);
+    fx->setParameter(fx, param("page"), 1);
+    CHECK(fx->getParameter(fx, param("cell_122")) == 1); /* row 64 */
+    fx->setParameter(fx, param("page"), 0);
+    fx->setParameter(fx, param("cell_1"), 1);
+    fx->setParameter(fx, param("select_mode"), 1);
+    fx->setParameter(fx, param("cell_17"), 1);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+    CHECK(fx->getParameter(fx, param("cell_1")) + fx->getParameter(fx, param("cell_17")) <= 1);
+    keyboard(fx, TB_REMOTE_SHIFT_DOWN);
+    keyboard(fx, TB_REMOTE_DOWN); keyboard(fx, TB_REMOTE_DOWN); keyboard(fx, TB_REMOTE_UP);
+    keyboard(fx, TB_REMOTE_SHIFT_UP);
+    display(fx, "selected", text); CHECK(strstr(text, "ROWS"));
+    keyboard(fx, TB_REMOTE_TOGGLE_DOWN);
+    fx->setParameter(fx, param("cell_33"), 1);
+    keyboard(fx, TB_REMOTE_TOGGLE_UP);
+    CHECK(fx->getParameter(fx, param("cell_33")) == 1);
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+
+    /* Removing the final selected step must not edit the cursor behind it. */
+    fx = VSTPluginMain(master); CHECK(fx);
+    fx->setParameter(fx, param("advance"), 0);
+    input(fx, 0x90, 60, 95);
+    fx->setParameter(fx, param("select_mode"), 1);
+    fx->setParameter(fx, param("cell_1"), 1);
+    CHECK(fx->getParameter(fx, param("cell_1")) == 0);
+    fx->setParameter(fx, param("clear"), 1);
+    fx->setParameter(fx, param("velocity"), 1);
+    keyboard(fx, TB_REMOTE_CUT);
+    display(fx, "cell_1", text); CHECK(strstr(text, "C3") && strstr(text, "095"));
+    fx->setParameter(fx, param("cell_17"), 1);
+    fx->setParameter(fx, param("page"), 1.0f / 3.0f);
+    fx->setParameter(fx, param("cell_1"), 1); /* row 17 */
+    CHECK(fx->getParameter(fx, param("cell_1")) == 1);
+    fx->setParameter(fx, param("page"), 0);
+    CHECK(fx->getParameter(fx, param("cell_17")) == 1);
+    fx->setParameter(fx, param("cell_2"), 1);
+    CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+    CHECK(fx->getParameter(fx, param("cell_17")) == 0);
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+
+    /* Undo can restore an older cursor on another track. */
+    fx = VSTPluginMain(master); CHECK(fx);
+    fx->setParameter(fx, param("advance"), 0);
+    input(fx, 0x90, 60, 95);
+    fx->setParameter(fx, param("cell_2"), 1);
+    fx->setParameter(fx, param("select_mode"), 1);
+    keyboard(fx, TB_REMOTE_UNDO);
+    CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+    display(fx, "selected", text); CHECK(strstr(text, "T1"));
     fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
     /* An out-of-bounds paste reports the problem and leaves the pattern intact. */
@@ -1598,6 +1694,106 @@ int main(void) {
         pthread_join(span_th, NULL);
         unlink(nm.path);
         unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
+    /* A sparse native edit or cut is one bridge replacement, with chord
+     * voices and the unselected step between them kept intact. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1; nm.len_ticks = 3840;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 60, 80, 100 };
+        nm.notes[1] = (MockMpcNote){ 0, 240, 64, 85, 100 };
+        nm.notes[2] = (MockMpcNote){ 240, 240, 62, 90, 100 };
+        nm.notes[3] = (MockMpcNote){ 480, 240, 67, 100, 100 };
+        nm.notes[4] = (MockMpcNote){ 1200, 240, 69, 110, 100 };
+        nm.count = 5;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_sparse_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        fx->setParameter(fx, param("cell_1"), 1);
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("cell_17"), 1);
+        uint32_t rev = nm_rev(&nm);
+        fx->setParameter(fx, param("velocity"), 1);
+        CHECK(nm_wait_rev(&nm, rev + 1) && nm_rev(&nm) == rev + 1);
+        pthread_mutex_lock(&nm.mu);
+        for (int i = 0; i < nm.count; ++i) {
+            if (nm.notes[i].tick == 0 || nm.notes[i].tick == 480) CHECK(nm.notes[i].vel == 127);
+            if (nm.notes[i].tick == 240) CHECK(nm.notes[i].vel == 90);
+        }
+        pthread_mutex_unlock(&nm.mu);
+        rev = nm_rev(&nm);
+        keyboard(fx, TB_REMOTE_CUT);
+        CHECK(nm_wait_rev(&nm, rev + 1) && nm_rev(&nm) == rev + 1);
+        CHECK(!nm_has_note(&nm, 0, 60) && !nm_has_note(&nm, 0, 64));
+        CHECK(!nm_has_note(&nm, 480, 67) && nm_has_note(&nm, 240, 62));
+        fx->setParameter(fx, param("select_mode"), 0);
+        fx->setParameter(fx, param("cell_33"), 1);
+        rev = nm_rev(&nm);
+        keyboard(fx, TB_REMOTE_PASTE);
+        CHECK(nm_wait_rev(&nm, rev + 1) && nm_rev(&nm) == rev + 1);
+        CHECK(nm_has_note(&nm, 960, 60) && nm_has_note(&nm, 960, 64));
+        CHECK(nm_has_note(&nm, 1200, 69) && nm_has_note(&nm, 1440, 67));
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
+    /* A gap containing unrepresented chord voices must not be rewritten. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1; nm.len_ticks = 3840;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 60, 80, 100 };
+        for (int i = 0; i < 5; ++i) nm.notes[i + 1] = (MockMpcNote){ 240, 240, 61 + i, 90, 100 };
+        nm.notes[6] = (MockMpcNote){ 480, 240, 70, 100, 100 };
+        nm.count = 7;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_overflow_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1] OVF +1!");
+        fx->setParameter(fx, param("cell_1"), 1);
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("cell_17"), 1);
+        uint32_t rev = nm_rev(&nm);
+        fx->setParameter(fx, param("velocity"), 1);
+        display(fx, "port_status", text); CHECK(!strcmp(text, "NATIVE EDIT UNSAFE - CHECK CLIP"));
+        fx->setParameter(fx, param("clear"), 1);
+        CHECK(nm_rev(&nm) == rev && nm_has_note(&nm, 240, 65));
+        fx->setParameter(fx, param("select_mode"), 0);
+        fx->setParameter(fx, param("cell_9"), 1);
+        struct timespec pause = { 0, 300000000L }; nanosleep(&pause, NULL);
+        fx->setParameter(fx, param("clear"), 1);
+        CHECK(nm_wait_rev(&nm, rev + 1));
+        CHECK(!nm_has_note(&nm, 240, 65) && nm_has_note(&nm, 0, 60) && nm_has_note(&nm, 480, 70));
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
         pthread_mutex_destroy(&nm.mu);
     }
 

@@ -8,21 +8,33 @@ Screen Viewer to the front with TrackerBoy's grid visible.
 - `AWSEDFTGYHUJKOL`: chromatic notes, starting at C3 on A.
 - `Z` / `X`: down / up an octave.
 - Arrow keys: move between tracks and rows.
-- Shift-Up / Shift-Down: raise / lower the selected note (using its scale).
+- Shift-Up / Shift-Down: extend or shrink a selection, like Shift-jog.
+- Option-Up / Option-Down: raise / lower the selected notes (using the scale).
 - Shift-click another step in the selected track: select the range between them.
+- Command-click steps in the selected track: add or remove individual steps.
 - Return / Enter: open the selected step. Escape closes the open panel.
-- Delete / Backspace: clear the selected step.
-- Command-C / Command-V: copy / paste the selected step or the current range.
-- Command-Z / Shift-Command-Z: undo / redo a grid edit.
+- Delete / Backspace: clear the selected steps.
+- Command-A: select all 64 steps in the current track.
+- Command-X: cut the selection. Command-C / Command-V: copy / paste it.
+- Command-Z / Shift-Command-Z: undo / redo a MIDI-mode grid edit.
+
+The Grid's SELECT switch lights while active: tap it, then tap steps to add or
+remove them. Tap SELECT again to leave the selection in place for editing.
+Changing track or pattern turns SELECT off and clears the previous selection.
+An ordinary click or jog with SELECT off returns to a single step. Copy and cut
+retain the spacing between selected steps; pasting leaves the gaps untouched.
+In native clip mode use the MPC's own Undo/Redo for clip changes. The bridge
+does not expose those commands to the helper. Space is not assigned to transport.
+If a native edit would overwrite voices that cannot be represented in the grid,
+TrackBoy leaves the clip unchanged and shows `NATIVE EDIT UNSAFE - CHECK CLIP`.
 
 Return, Escape and keyboard undo/redo require Grid 1.9.4 and Keyboard 0.3.0.
 In Grid 1.9.4, Shift-Up and Shift-Down also work with the Step dock open.
 Grid 1.9.5 also accepts navigation, copy/paste, clear and undo/redo with the
 Step dock open. Arrow navigation covers all 64 rows of the track, like jog.
 
-Shift-click requires Grid 1.8.1 or later and the updated keyboard helper.
-Shift-arrow pitch editing requires Grid 1.8.2 or later and the same helper. The
-selection is confined to one track; an ordinary click selects a single step.
+Individual selection and the new shortcuts require the matching TrackBoy build
+and Keyboard 0.4.0. The selection is confined to one track.
 The arrow and editing shortcuts require Grid 1.7.3 or later. The note keys
 work with the installed Grid 1.7.0. Note entry and audition follow the same
 settings as a MIDI keyboard. Changes are undoable on TrackerBoy.

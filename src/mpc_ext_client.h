@@ -26,7 +26,8 @@ typedef enum {
     TB_MPC_OP_REPLACE      = 1,
     TB_MPC_OP_CLEAR        = 2,
     TB_MPC_OP_SET_LEN      = 3,
-    TB_MPC_OP_REPLACE_CLIP = 4
+    TB_MPC_OP_REPLACE_CLIP = 4,
+    TB_MPC_OP_REPLACE_REGION = 5
 } TbMpcOpKind;
 
 typedef struct TbMpcWriteOp {
@@ -138,6 +139,9 @@ int tb_mpc_ext_queue_set_len(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t i
 int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
                                   int64_t del_t0, int64_t del_t1,
                                   const TbMpcRawNote *notes, uint32_t note_count);
+int tb_mpc_ext_queue_replace_region(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
+                                    int64_t del_t0, int64_t del_t1,
+                                    const TbMpcRawNote *notes, uint32_t note_count);
 
 /* Lock-free fast checks safe from audio or UI threads. */
 int      tb_mpc_ext_active(const TbMpcExt *c);

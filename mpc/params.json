@@ -2153,5 +2153,14 @@
       "Layer"
     ],
     "default": "Over"
+  },
+  {
+    "key": "select_mode",
+    "name": "SELECT",
+    "options": [
+      "Off",
+      "On"
+    ],
+    "default": "Off"
   }
 ]

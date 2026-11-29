@@ -132,6 +132,7 @@ params += [
     {"key": "screen_mode", "name": "Screen Visibility", "options": ["Grid", "Step", "Track", "Tools"], "default": "Grid"},
     {"key": "bridge_missing", "name": "Bridge Missing", "options": ["Off", "On"], "default": "Off"},
     {"key": "eu_layer", "name": "Euclid Mode", "options": ["Over", "Layer"], "default": "Over"},
+    {"key": "select_mode", "name": "SELECT", "options": ["Off", "On"], "default": "Off"},
 ]
 locked = (HERE / "params.lock").read_text().splitlines()
 if [p["key"] for p in params][:len(locked)] != locked:
@@ -254,11 +255,12 @@ def grid_tab():
         x = 622 + i * 112
         layout.append(f'text cx={x} cy=559 label="{label}" size=1.12 color=b8becb')
         layout.append(f'readout cx={x} cy=587 w=104 h=26 label="" key={key} box=0 tsize=19 tcolor=f1f3f8 when=screen_mode:Grid')
-    for x, width, label, key in ((52, 72, "COPY", "copy_step"), (133, 78, "PASTE", "paste_step"),
-                                  (214, 72, "UNDO", "undo"), (292, 72, "REDO", "redo"),
-                                  (387, 106, "CLR STEP", "clear"),
-                                  (524, 155, "CLEAR TRACK", "clear_track")):
+    for x, width, label, key in ((47, 62, "COPY", "copy_step"), (114, 64, "PASTE", "paste_step"),
+                                  (180, 58, "UNDO", "undo"), (242, 58, "REDO", "redo"),
+                                  (319, 88, "CLR STEP", "clear"),
+                                  (423, 112, "CLEAR TRACK", "clear_track")):
         layout.append(f'button cx={x} cy=652 w={width} h=42 label="{label}" key={key} when=screen_mode:Grid')
+    layout.append('toggle cx=542 cy=652 w=80 h=42 label="SELECT" key=select_mode when=screen_mode:Grid')
     layout.extend([
         'text cx=670 cy=620 label="ENTRY" size=1.1 color=a6abb8',
         'enum_h cx=670 cy=652 sw=60 sh=42 key=advance_mode label="" when=screen_mode:Grid',

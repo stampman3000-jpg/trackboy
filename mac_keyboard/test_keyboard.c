@@ -51,5 +51,15 @@ int main(void) {
  tbkeys_command(TB_REMOTE_REDO,send,&l);
  assert(l.count==16 && l.messages[9][2]==TB_REMOTE_OPEN_STEP && l.messages[11][2]==TB_REMOTE_CLOSE_POPUP);
  assert(l.messages[13][2]==TB_REMOTE_UNDO && l.messages[15][2]==TB_REMOTE_REDO);
+ tbkeys_toggle(&k,1,send,&l);
+ assert(k.toggle_sent && l.messages[17][2]==TB_REMOTE_TOGGLE_DOWN);
+ tbkeys_release(&k,send,&l);
+ assert(!k.toggle_sent && l.messages[19][2]==TB_REMOTE_TOGGLE_UP);
+ tbkeys_command(TB_REMOTE_SELECT_ALL,send,&l);
+ tbkeys_command(TB_REMOTE_CUT,send,&l);
+ tbkeys_command(TB_REMOTE_TRANSPOSE_UP,send,&l);
+ tbkeys_command(TB_REMOTE_TRANSPOSE_DOWN,send,&l);
+ assert(l.messages[21][2]==TB_REMOTE_SELECT_ALL && l.messages[23][2]==TB_REMOTE_CUT);
+ assert(l.messages[25][2]==TB_REMOTE_TRANSPOSE_UP && l.messages[27][2]==TB_REMOTE_TRANSPOSE_DOWN);
  puts("Mac keyboard mapping and release tests passed");
 }

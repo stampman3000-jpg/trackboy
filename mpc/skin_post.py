@@ -328,8 +328,8 @@ def _paint_popup(frame, mode, widgets, x0, y0, w, h):
         _draw_card(draw, 12, 104, w - 12, 186, title='Scale', accent='orchid', compact=True)
         _draw_card(draw, 12, 192, w - 12, 286, title='Euclid', accent='teal', compact=True)
         _draw_card(draw, 12, 292, w - 12, 492, title='Tools & Pattern Copy', accent='amber', compact=True)
-        _draw_vfd_glass(draw, 24, 422, w - 24, 452, accent='#e9a94f', scanlines=False)
-        draw.text((38 * SS, 437 * SS), 'Generate replaces the track steps. Undo restores them.',
+        _draw_vfd_glass(draw, 190, 422, w - 24, 452, accent='#e9a94f', scanlines=False)
+        draw.text((204 * SS, 437 * SS), 'Generate replaces the track steps. Undo restores them.',
                   fill='#cfd4df', font=font(14 * SS), anchor='lm')
         _draw_card(draw, 12, 502, w - 12, h - 8, fill='#101115')
 
@@ -677,7 +677,7 @@ for _, page in pages:
 for _, page in pages:
     for placed in page:
         name = placed['componentData'].get('name', '')
-        if name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK') and any(
+        if name in ('COPY', 'PASTE', 'UNDO', 'REDO', 'CLR STEP', 'CLEAR TRACK', 'SELECT') and any(
             h == f'IndexedEnabling/0/4/Parameter {params["screen_mode"]}'
             for h in placed['bounds']['additionalInvalidatingHandles']
         ):
@@ -810,9 +810,10 @@ seg_labels = {
     'track_page': ('TRACK', 'TOOLS'),
     'advance_mode': ('HOLD', 'ADVANCE'),
     'key_scope': ('TRACK', 'GLOBAL'),
+    'eu_layer': ('OVER', 'LAYER'),
     'velocity_mode': ('REC', 'SCALE', 'FIXED'),
 }
-for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_scope', 'input_scale',
+for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_scope', 'input_scale', 'eu_layer',
                              'velocity_mode', 'track_page')
               for p in skin.glob(f'sh_seg_{name}_*.png')]:
     if not (image.stem.endswith('_on') or image.stem.endswith('_off')):
