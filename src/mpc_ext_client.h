@@ -14,6 +14,9 @@
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
 #define TB_MPC_EXT_WRITE_Q      128 /* async write FIFO slots (fits 32-track SET_LEN + REPLACE_CLIP switches) */
 
+#define TB_MPC_VIEW_ONLY_LEN    1u  /* clip length > TB_MPC_EXT_MAX_STEPS or note at/past boundary */
+#define TB_MPC_VIEW_ONLY_NOTES  2u  /* bridge reported more notes than read buffer capacity */
+
 typedef struct TbMpcRawNote {
     int64_t tick;
     int64_t length;
@@ -67,7 +70,8 @@ typedef struct TbMpcLane {
     int      valid;          /* 1 if mapped to an MPC track */
     uint32_t mpc_col;        /* MPC MpcClipLanes column index (0-based) */
     uint8_t  has_clip;       /* 1 if a native clip exists at (mpc_col, row) */
-    uint8_t  length;         /* 1..64 native clip length in 16th steps */
+    uint8_t  length;         /* 1..TB_MPC_EXT_MAX_STEPS native clip length in 16th steps */
+    uint8_t  view_only;      /* bitmask: TB_MPC_VIEW_ONLY_* when clip can't be losslessly represented */
     uint32_t state;          /* native MPC clip playback state */
     uint32_t note_count;     /* total notes in native clip */
     uint32_t overflow;       /* notes dropped because >4 simultaneous hits on one step */

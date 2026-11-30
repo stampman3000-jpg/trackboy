@@ -140,6 +140,7 @@ typedef struct {
     int track_count;
     int64_t len_ticks;
     int64_t col_len_ticks[16];
+    int claimed_notes[16];
     uint32_t set_len_calls[16];
     int64_t last_set_len[16];
     uint32_t replace_calls[16];
@@ -223,7 +224,7 @@ static void *native_mock_main(void *arg) {
                     for (int i = 0; i < m->track_count; ++i) {
                         char r[128];
                         unsigned c = m->tracks[i].col;
-                        int nc = (c == 1) ? m->count : 0;
+                        int nc = (c < 16 && m->claimed_notes[c] > 0) ? m->claimed_notes[c] : ((c == 1) ? m->count : 0);
                         int64_t lt = (c < 16 && m->col_len_ticks[c] > 0) ? m->col_len_ticks[c] : m->len_ticks;
                         snprintf(r, sizeof r, "CLIP col=%u row=0 state=4 notes=%d len=%lld sel=%d\n",
                                  c, nc, (long long)lt, c == 1 ? 1 : 0);
@@ -234,8 +235,9 @@ static void *native_mock_main(void *arg) {
                     nm_send_all(cfd, ebuf);
                 } else {
                     char r[256];
+                    int nc = m->claimed_notes[1] > 0 ? m->claimed_notes[1] : m->count;
                     int64_t lt = m->col_len_ticks[1] > 0 ? m->col_len_ticks[1] : m->len_ticks;
-                    snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", m->count, (long long)lt);
+                    snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", nc, (long long)lt);
                     nm_send_all(cfd, r);
                 }
             } else if (!strcmp(line, "READ 1 0")) {
@@ -1869,27 +1871,30 @@ int main(void) {
 
         fx = VSTPluginMain(master); CHECK(fx);
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
-        /* Switch P1 -> P2 (same cached lengths): both lanes must still receive SET_LEN. */
+        /* Switch P1 -> P2 (same lengths): no redundant SET_LEN sent (P2a). */
+        uint32_t rev_sw = nm_rev(&nm);
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
-        CHECK(nm_wait_set_len(&nm, 1, 1, 3840));
-        CHECK(nm_wait_set_len(&nm, 2, 1, 7680));
+        CHECK(nm_wait_rev(&nm, rev_sw + 2));
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.set_len_calls[1] == 0 && nm.set_len_calls[2] == 0);
+        pthread_mutex_unlock(&nm.mu);
 
-        /* Change P2 col 1 length to 8 steps (1920 ticks), switch back to P1 -> restores col 1=3840 and re-sends col 2=7680. */
+        /* Change P2 col 1 length to 8 steps (1920 ticks), switch back to P1 -> restores col 1=3840, col 2 untouched. */
         fx->setParameter(fx, param("length"), 7.0f / 63.0f);
-        CHECK(nm_wait_set_len(&nm, 1, 2, 1920));
+        CHECK(nm_wait_set_len(&nm, 1, 1, 1920));
         fx->setParameter(fx, param("pattern"), 0.0f);
-        CHECK(nm_wait_set_len(&nm, 1, 3, 3840));
-        CHECK(nm_wait_set_len(&nm, 2, 2, 7680));
+        CHECK(nm_wait_set_len(&nm, 1, 2, 3840));
         CHECK(nm_wait_note(&nm, 0, 36, 1));
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.set_len_calls[2] == 0);
+        pthread_mutex_unlock(&nm.mu);
 
-        /* Copy P1 -> Paste onto P3 carries lengths and sends SET_LEN for both lanes. */
+        /* Copy P1 (col1=16) -> switch to P2 (col1=8) -> Paste onto P2 restores col1=16 via SET_LEN. */
         fx->setParameter(fx, param("copy_pattern"), 1);
-        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
-        CHECK(nm_wait_set_len(&nm, 1, 4, 3840));
-        CHECK(nm_wait_set_len(&nm, 2, 3, 7680));
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 3, 1920));
         fx->setParameter(fx, param("paste_pattern"), 1);
-        CHECK(nm_wait_set_len(&nm, 1, 5, 3840));
-        CHECK(nm_wait_set_len(&nm, 2, 4, 7680));
+        CHECK(nm_wait_set_len(&nm, 1, 4, 3840));
 
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
@@ -2261,14 +2266,14 @@ int main(void) {
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
 
         /* Switch to Pattern 3 and set both tracks to 32 steps (7680 ticks). */
+        uint32_t rev_p3 = nm_rev(&nm);
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
-        CHECK(nm_wait_set_len(&nm, 1, 1, 3840));
-        CHECK(nm_wait_set_len(&nm, 2, 1, 3840));
+        CHECK(nm_wait_rev(&nm, rev_p3 + 2));
         fx->setParameter(fx, param("length"), 31.0f / 63.0f);
-        CHECK(nm_wait_set_len(&nm, 1, 2, 7680));
+        CHECK(nm_wait_set_len(&nm, 1, 1, 7680));
         fx->setParameter(fx, param("head_2"), 1.0f);
         fx->setParameter(fx, param("length"), 31.0f / 63.0f);
-        CHECK(nm_wait_set_len(&nm, 2, 2, 7680));
+        CHECK(nm_wait_set_len(&nm, 2, 1, 7680));
         wait_display(fx, "port_status", "Bass [KEY] [P3]");
         {
             struct timespec ts = { 0, 100000000L };
@@ -2299,12 +2304,13 @@ int main(void) {
         /* Switch P3 -> P1 (existing slot, 16 steps): col 3 gets P1's length (3840). */
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_set_len(&nm, 3, 2, 3840));
-        /* Switch P1 -> P4 (fresh slot): col 3 gets empty steps + 16 steps (3840). */
+        /* Switch P1 -> P4 (fresh slot, already 3840): no redundant SET_LEN for col 3. */
+        uint32_t rev_p4 = nm_rev(&nm);
         fx->setParameter(fx, param("pattern"), 3.0f / 7.0f);
-        CHECK(nm_wait_set_len(&nm, 3, 3, 3840));
+        CHECK(nm_wait_rev(&nm, rev_p4 + 3));
         /* Switch P4 -> P3: col 3 restores its captured 32-step length (7680). */
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
-        CHECK(nm_wait_set_len(&nm, 3, 4, 7680));
+        CHECK(nm_wait_set_len(&nm, 3, 3, 7680));
 
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
@@ -2351,6 +2357,136 @@ int main(void) {
         CHECK(fx->getParameter(fx, param("cell_17")) == 0);
         CHECK(fx->getParameter(fx, param("cell_25")) == 0);
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+    }
+
+    /* Pass 2 P2(a)-(d): Long-clip safety, view-only lanes, step-max rounding edge, and note-cap view-only. */
+    {
+        char expected_vo[64];
+        snprintf(expected_vo, sizeof expected_vo, "CLIP LONGER THAN %d - VIEW ONLY", TB_STEPS);
+        int64_t max_ticks = (int64_t)TB_STEPS * 240;
+
+        /* P2(a) & P2(b): 128-step (or >TB_STEPS) live clip stays untouched across switches & edits,
+         * while sibling editable track still works normally. */
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1; nm.len_ticks = 3840;
+        nm.track_count = 3;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
+        nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "LongKeys", "" };
+        nm.col_len_ticks[1] = 3840;
+        nm.col_len_ticks[2] = max_ticks + 15360; /* strictly longer than TB_STEPS */
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };
+        nm.count = 1;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p2_long_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        /* Selecting the long lane immediately shows the view-only banner. */
+        fx->setParameter(fx, param("head_2"), 1);
+        wait_display(fx, "port_status", expected_vo);
+
+        /* Copy step/track from editable lane first so paste paths are active. */
+        fx->setParameter(fx, param("head_1"), 1);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        fx->setParameter(fx, param("copy_step"), 1);
+        fx->setParameter(fx, param("copy_track"), 1);
+
+        /* Select long lane (col 2): every write path is a no-op and shows the view-only notice. */
+        fx->setParameter(fx, param("head_2"), 1);
+        fx->setParameter(fx, param("paste_step"), 1);
+        wait_display(fx, "port_status", expected_vo);
+        input(fx, 0x90, 60, 100);
+        fx->setParameter(fx, param("length"), 0.0f);
+        fx->setParameter(fx, param("eu_generate"), 1);
+        fx->setParameter(fx, param("clear"), 1);
+        fx->setParameter(fx, param("clear_track"), 1);
+        fx->setParameter(fx, param("paste_track"), 1);
+        fx->setParameter(fx, param("roll_length"), 0.25f);
+        /* Switch P1 -> P2 -> P1: long col 2 must receive zero SET_LEN and zero REPLACE. */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 36, 1));
+        {
+            struct timespec ts = { 0, 150000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.set_len_calls[2] == 0 && nm.replace_calls[2] == 0);
+        CHECK(nm.col_len_ticks[2] == max_ticks + 15360);
+        pthread_mutex_unlock(&nm.mu);
+        /* Sibling editable lane (col 1) still edits cleanly. */
+        fx->setParameter(fx, param("head_1"), 1);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        fx->setParameter(fx, param("cell_9"), 1);
+        input(fx, 0x90, 38, 105);
+        CHECK(nm_wait_note(&nm, 240, 38, 2));
+
+        /* P2(c): Exact max_steps clip with a late last-step note (tick = max_ticks - 60)
+         * is marked view-only so the note survives edit attempts and pattern switches. */
+        pthread_mutex_lock(&nm.mu);
+        nm.col_len_ticks[1] = max_ticks;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };
+        nm.notes[1] = (MockMpcNote){ max_ticks - 60, 120, 42, 95, 100 };
+        nm.count = 2;
+        nm.rev++;
+        uint32_t sl1_c = nm.set_len_calls[1], rep1_c = nm.replace_calls[1];
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "port_status", expected_vo);
+        fx->setParameter(fx, param("cell_1"), 1);
+        fx->setParameter(fx, param("clear"), 1);
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        {
+            struct timespec ts = { 0, 150000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.set_len_calls[1] == sl1_c && nm.replace_calls[1] == rep1_c);
+        CHECK(nm.count == 2 && nm.notes[1].tick == max_ticks - 60 && nm.notes[1].note == 42);
+        pthread_mutex_unlock(&nm.mu);
+
+        /* P2(d): Bridge claims more notes than served (read cap exceeded) -> TOO MANY NOTES - VIEW ONLY. */
+        pthread_mutex_lock(&nm.mu);
+        nm.col_len_ticks[1] = 3840;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };
+        nm.count = 1;
+        nm.claimed_notes[1] = 600;
+        nm.rev++;
+        sl1_c = nm.set_len_calls[1]; rep1_c = nm.replace_calls[1];
+        pthread_mutex_unlock(&nm.mu);
+        {
+            struct timespec ts = { 0, 250000000L };
+            nanosleep(&ts, NULL);
+        }
+        for (int i = 0; i < 700; ++i) process(fx); /* expire any prior switch-guard toast */
+        wait_display(fx, "port_status", "TOO MANY NOTES - VIEW ONLY");
+        input(fx, 0x90, 38, 100);
+        fx->setParameter(fx, param("clear_track"), 1);
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        {
+            struct timespec ts = { 0, 150000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.set_len_calls[1] == sl1_c && nm.replace_calls[1] == rep1_c);
+        pthread_mutex_unlock(&nm.mu);
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
     }
 
     dlclose(fake);

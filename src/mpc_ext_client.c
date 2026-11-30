@@ -55,6 +55,9 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
 
     int steps = 16;
     if (len_ticks > 0) {
+        if (len_ticks > (int64_t)TB_MPC_EXT_MAX_STEPS * MPC_TICKS_PER_STEP) {
+            out_lane->view_only |= TB_MPC_VIEW_ONLY_LEN;
+        }
         int64_t rounded = (len_ticks + (MPC_TICKS_PER_STEP / 2)) / MPC_TICKS_PER_STEP;
         if (rounded < 1) rounded = 1;
         if (rounded > TB_MPC_EXT_MAX_STEPS) rounded = TB_MPC_EXT_MAX_STEPS;
@@ -69,7 +72,10 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
             ? (rn->tick + (MPC_TICKS_PER_STEP / 2)) / MPC_TICKS_PER_STEP
             : 0;
         if (raw_step < 0) raw_step = 0;
-        if (raw_step >= TB_MPC_EXT_MAX_STEPS) continue;
+        if (raw_step >= TB_MPC_EXT_MAX_STEPS) {
+            out_lane->view_only |= TB_MPC_VIEW_ONLY_LEN;
+            continue;
+        }
         int s = (int)raw_step;
 
         TbMpcCell *cell = &out_lane->step[s];
@@ -493,6 +499,10 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
         TbMpcLane packed;
         tb_mpc_ext_pack_clip(col, row_slots[col].present, row_slots[col].state,
                              row_slots[col].len_ticks, raw, nread, &packed);
+        if (row_slots[col].present && row_slots[col].notes > nread) {
+            packed.view_only |= TB_MPC_VIEW_ONLY_NOTES;
+            packed.note_count = row_slots[col].notes;
+        }
         /* Pick the most helpful label: prefer Plugin name if track name is generic "Plugin ..." */
         const char *label = meta[col].name;
         if (meta[col].plugin[0] &&

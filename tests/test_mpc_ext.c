@@ -555,8 +555,31 @@ static void test_selection_queue_keeps_edits_separate(void) {
     free(c);
 }
 
+static void test_pack_view_only_boundaries(void) {
+    TbMpcLane lane;
+    int64_t max_ticks = (int64_t)TB_MPC_EXT_MAX_STEPS * 240;
+
+    /* Exact max length + note at last representable tick (max_ticks - 121): editable. */
+    TbMpcRawNote ok_note = { .tick = max_ticks - 121, .length = 240, .note = 60, .vel = 100, .prob = 100 };
+    tb_mpc_ext_pack_clip(1, 1, 4, max_ticks, &ok_note, 1, &lane);
+    assert(lane.view_only == 0);
+    assert(lane.length == TB_MPC_EXT_MAX_STEPS);
+    assert(lane.step[TB_MPC_EXT_MAX_STEPS - 1].count == 1);
+
+    /* Clip longer than max_steps -> view_only LEN. */
+    tb_mpc_ext_pack_clip(1, 1, 4, max_ticks + 240, &ok_note, 1, &lane);
+    assert((lane.view_only & TB_MPC_VIEW_ONLY_LEN) != 0);
+    assert(lane.length == TB_MPC_EXT_MAX_STEPS);
+
+    /* Exact max length, but note at max_ticks - 120 rounds to step == max_steps -> view_only LEN. */
+    TbMpcRawNote edge_note = { .tick = max_ticks - 120, .length = 240, .note = 64, .vel = 90, .prob = 100 };
+    tb_mpc_ext_pack_clip(1, 1, 4, max_ticks, &edge_note, 1, &lane);
+    assert((lane.view_only & TB_MPC_VIEW_ONLY_LEN) != 0);
+}
+
 int main(void) {
     test_pack_chords_and_microtiming();
+    test_pack_view_only_boundaries();
     test_euclid_overwrite_and_layer();
     test_selection_queue_keeps_edits_separate();
     test_v2_pinned_columns_chords_and_set_len();
