@@ -1723,6 +1723,7 @@ static int apply_span_timing(Adapter *s, int v) {
 }
 
 static int apply_span_period(Adapter *s, int v) {
+    if (s->mpc_snap.connected) return 1;
     uint64_t mask;
     if (!span_on(s, &mask)) return 0;
     TbEngine *e = &s->engine;
@@ -1844,8 +1845,10 @@ static void set_param(void *inst, const char *key, const char *val) {
         tb_select(e, scr, p->selected_step);
         p->page = (uint8_t)page; s->changed |= CHANGED_ALL;
     } else if ((cell = indexed_key(key, "cycle_btn_", 4, &on)) >= 0 && !on && v) {
+        if (s->mpc_snap.connected) return;
         tb_set_cycle(e, cell, !tb_cycle_on(step, cell)); s->changed |= CHANGED_ALL;
     } else if ((cell = indexed_key(key, "cycle_", 4, &on)) >= 0 && !on) {
+        if (s->mpc_snap.connected) return;
         if (tb_cycle_on(step, cell) != (v != 0)) {
             tb_set_cycle(e, cell, v != 0); s->changed |= CHANGED_ALL;
         }
@@ -2083,6 +2086,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             if (s->mpc_snap.connected) (void)native_bake_roll_commit(s, &before, step);
         }
     } else if (!strcmp(key, "period")) {
+        if (s->mpc_snap.connected) return;
         v = limit(v, 0, 16);
         if (apply_span_period(s, v)) return;
         if (step->period != v) {
@@ -2092,6 +2096,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             s->changed |= CHANGED_ALL;
         }
     } else if (!strcmp(key, "offset")) {
+        if (s->mpc_snap.connected) return;
         if (step->period) {
             v = limit(v, 1, step->period);
             if (step->offset != v) { tb_checkpoint(e); step->offset = (uint8_t)v; step->cycles = 0; s->changed |= CHANGED_ALL; }
@@ -2710,9 +2715,13 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "rate")) return snprintf(buf, n, "%d", step->rate);
     if (!strcmp(key, "rate_display")) return snprintf(buf, n, "%s", tb_rate_name(step->rate));
     if (!strcmp(key, "period")) return snprintf(buf, n, "%d", step->period);
-    if (!strcmp(key, "period_display")) return step->period ? snprintf(buf, n, "%d cycles", step->period) : snprintf(buf, n, "ALL");
+    if (!strcmp(key, "period_display")) {
+        if (s->mpc_snap.connected) return snprintf(buf, n, "MIDI ONLY");
+        return step->period ? snprintf(buf, n, "%d cycles", step->period) : snprintf(buf, n, "ALL");
+    }
     if (!strcmp(key, "offset")) return snprintf(buf, n, "%d", step->offset);
     if (!strcmp(key, "offset_display")) {
+        if (s->mpc_snap.connected) return snprintf(buf, n, "MIDI ONLY");
         if (!step->period) return snprintf(buf, n, "---");
         if (step->cycles & 0x10) return snprintf(buf, n, "%c %c %c %c", tb_cycle_on(step, 0) ? '1' : '-',
             tb_cycle_on(step, 1) ? '2' : '-', tb_cycle_on(step, 2) ? '3' : '-', tb_cycle_on(step, 3) ? '4' : '-');

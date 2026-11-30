@@ -1696,7 +1696,13 @@ int main(void) {
         display(fx, "roll_length", text); CHECK(!strcmp(text, "2 steps"));
         rev = nm_rev(&nm);
         fx->setParameter(fx, param("period"), 0.25f);
-        display(fx, "period", text); CHECK(!strcmp(text, "4 cycles"));
+        fx->setParameter(fx, param("offset"), 0.125f);
+        fx->setParameter(fx, param("cycle_btn_1"), 1);
+        fx->setParameter(fx, param("cycle_1"), 0);
+        display(fx, "period", text); CHECK(!strcmp(text, "MIDI ONLY"));
+        display(fx, "offset", text); CHECK(!strcmp(text, "MIDI ONLY"));
+        CHECK(fx->getParameter(fx, param("period")) == 0.0f);
+        CHECK(fx->getParameter(fx, param("offset")) == 0.0f);
         display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROWS 01-04"));
         {
             struct timespec pause = { 0, 150000000L };
