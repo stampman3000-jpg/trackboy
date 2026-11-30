@@ -1327,7 +1327,9 @@ static void midi(void *inst, const uint8_t *m, int n) {
             TbMpcLane *ml = li >= 0 ? &s->mpc_snap.lane[li] : NULL;
             if (ml) {
                 TbPattern *p = &s->engine.pattern;
-                int note = tb_pattern_input_pitch(p, p->selected_track, m[1]);
+                int note = !strcmp(ml->track_type, "drum")
+                    ? tb_mpc_drum_wrap(m[1])
+                    : tb_pattern_input_pitch(p, p->selected_track, m[1]);
                 uint64_t now_ms = monotonic_ms();
                 int is_chord = (now_ms > 0 && s->native_chord_ms > 0 &&
                                 now_ms >= s->native_chord_ms &&

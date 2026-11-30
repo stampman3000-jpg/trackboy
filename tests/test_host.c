@@ -1418,9 +1418,9 @@ int main(void) {
         CHECK(nm_wait_note(&nm, 0, -1, 0));
         display(fx, "cell_1", text); CHECK(strstr(text, "---") != NULL);
 
-        /* Enter a note in P2, switch back to P1 -> restores P1's notes on MPC Row 0! */
+        /* Enter a note in P2 on drum track (67 folds to 51 = D#2), switch back to P1 -> restores P1's notes on MPC Row 0! */
         input(fx, 0x90, 67, 100);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, tb_mpc_drum_wrap(67), 1));
         fx->setParameter(fx, param("pattern_prev"), 1);
         display(fx, "pattern", text); CHECK(!strcmp(text, "1 / 8"));
         CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
@@ -1493,10 +1493,10 @@ int main(void) {
         CHECK(nm_wait_note(&nm, 0, 60, 4));
         CHECK(!nm_has_note(&nm, 120, 60) && !nm_has_note(&nm, 360, 60));
 
-        /* Switch back to P2 -> P2's G3 is still intact! */
+        /* Switch back to P2 -> P2's folded drum pad note (D#2 = 51) is still intact! */
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
-        display(fx, "cell_1", text); CHECK(strstr(text, "G3") != NULL);
+        CHECK(nm_wait_note(&nm, 0, tb_mpc_drum_wrap(67), 1));
+        display(fx, "cell_1", text); CHECK(strstr(text, "D#2") != NULL);
 
         /* Dynamic columns: add tracks (keygroup, plugin, MIDI), select Jura at row 5,
          * then rename, add >8 tracks (page 2), and remove without losing cursor! */
@@ -1917,16 +1917,18 @@ int main(void) {
         fx = VSTPluginMain(master); CHECK(fx);
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
 
-        /* Populate P2 and P3 */
+        /* Populate P2 and P3 (drum track folds incoming notes to Bank A pads 36..51). */
+        int p2_note = tb_mpc_drum_wrap(67);
+        int p3_note = tb_mpc_drum_wrap(64);
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
         CHECK(nm_wait_note(&nm, 0, -1, 0));
         input(fx, 0x90, 67, 100);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p2_note, 1));
 
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
         CHECK(nm_wait_note(&nm, 0, -1, 0));
         input(fx, 0x90, 64, 100);
-        CHECK(nm_wait_note(&nm, 0, 64, 1));
+        CHECK(nm_wait_note(&nm, 0, p3_note, 1));
         wait_display(fx, "port_status", "Drums [DRM] [P3]");
 
         /* A single dropped poll must be debounced without flickering offline. */
@@ -1967,7 +1969,7 @@ int main(void) {
 
         /* P2 must also survive the hiccup. */
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p2_note, 1));
 
         /* A real project change (epoch bump) MUST still reset the bank. */
         pthread_mutex_lock(&nm.mu);
@@ -2017,11 +2019,12 @@ int main(void) {
         fx = VSTPluginMain(master); CHECK(fx);
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
 
-        /* Populate P3 with G3 (67) */
+        /* Populate P3 with folded drum note (67 -> 51 = D#2) */
+        int p3_drum = tb_mpc_drum_wrap(67);
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
         CHECK(nm_wait_note(&nm, 0, -1, 0));
         input(fx, 0x90, 67, 100);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p3_drum, 1));
         for (int tries = 0; tries < 25; ++tries) {
             process(fx);
             struct timespec ts = { 0, 20000000L };
@@ -2038,9 +2041,9 @@ int main(void) {
         }
         display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
 
-        /* Simulate MPC Undo reverting Row 0 back to P3's G3 (67) with no TrackBoy write. */
+        /* Simulate MPC Undo reverting Row 0 back to P3's folded drum note with no TrackBoy write. */
         pthread_mutex_lock(&nm.mu);
-        nm.notes[0] = (MockMpcNote){ 0, 240, 67, 100, 100 };
+        nm.notes[0] = (MockMpcNote){ 0, 240, p3_drum, 100, 100 };
         nm.count = 1;
         nm.rev++;
         pthread_mutex_unlock(&nm.mu);
@@ -2048,16 +2051,16 @@ int main(void) {
         for (int tries = 0; tries < 60; ++tries) {
             process(fx);
             display(fx, "cell_1", text);
-            if (strstr(text, "G3")) break;
+            if (strstr(text, "D#2")) break;
             struct timespec ts = { 0, 20000000L };
             nanosleep(&ts, NULL);
         }
-        display(fx, "cell_1", text); CHECK(strstr(text, "G3") != NULL);
+        display(fx, "cell_1", text); CHECK(strstr(text, "D#2") != NULL);
         display(fx, "port_status", text); CHECK(!strcmp(text, "MPC UNDO/EXT - SLOT KEPT"));
 
         /* Switch away (P1 -> P3) and back (P3 -> P1): P1's C1 must still be intact! */
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p3_drum, 1));
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, 36, 1));
         display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
@@ -2072,7 +2075,7 @@ int main(void) {
         input(fx, 0x90, 38, 100);
         CHECK(nm_wait_note(&nm, 0, 38, 1));
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p3_drum, 1));
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, 38, 1));
 
@@ -2107,11 +2110,12 @@ int main(void) {
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
         CHECK(fx->getParameter(fx, param("bridge_mode")) < 0.5f);
 
-        /* Populate P2 with G3 (67), then return to P1 (C1). */
+        /* Populate P2 with folded drum note (67 -> 51), then return to P1 (C1). */
+        int p2_drum = tb_mpc_drum_wrap(67);
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
         CHECK(nm_wait_note(&nm, 0, -1, 0));
         input(fx, 0x90, 67, 100);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p2_drum, 1));
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, 36, 1));
         for (int tries = 0; tries < 20; ++tries) {
@@ -2179,11 +2183,11 @@ int main(void) {
         pthread_mutex_lock(&nm.mu);
         CHECK(nm.replace_calls[1] == rep_before && nm.set_len_calls[1] == sl_before);
         pthread_mutex_unlock(&nm.mu);
-        /* Switching P2 -> P1 restores P1 (C1) and P1 -> P2 restores P2 (G3)! */
+        /* Switching P2 -> P1 restores P1 (C1) and P1 -> P2 restores P2! */
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, 36, 1));
         fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
-        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        CHECK(nm_wait_note(&nm, 0, p2_drum, 1));
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
         /* Fresh instance: loading MIDI state restores MIDI mode even with live bridge! */
@@ -2199,6 +2203,22 @@ int main(void) {
         CHECK(fx->dispatcher(fx, 24, 0, native_len, native_state, 0));
         CHECK(fx->getParameter(fx, param("bridge_mode")) < 0.5f);
         wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+        /* P2 (3): Native drum track folds incoming MIDI notes to TB_MPC_DRUM_BASE..+15,
+         * while non-drum tracks (e.g. keygroup) keep raw pitch. */
+        fx->setParameter(fx, param("cell_9"), 1.0f);
+        input(fx, 0x90, 52, 100); /* 52 = 36 + 16 -> wraps to TB_MPC_DRUM_BASE (36) */
+        CHECK(nm_wait_note(&nm, 240, TB_MPC_DRUM_BASE, 2));
+        pthread_mutex_lock(&nm.mu);
+        nm.track_count = 2;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "keygroup", "Bass", "" };
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "head_1", "Bass KEY");
+        fx->setParameter(fx, param("cell_17"), 1.0f);
+        input(fx, 0x90, 67, 100);
+        CHECK(nm_wait_note(&nm, 480, 67, 3));
 
         free(native_state);
         free(midi_state);

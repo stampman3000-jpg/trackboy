@@ -17,6 +17,7 @@
 #define TB_RATES 7
 #define TB_SCALE_RYTM 6
 #define TB_SCALE_MPC_DRUMS 7
+#define TB_MPC_DRUM_BASE 36 /* Bank A Pad A01 MIDI note (36 = C1; 16 pads 36..51) */
 #define TB_SCALES 8
 #define TB_GATE_MAX_CODE 162  /* 1..100 = 1..100%, 101..162 = 1.5..32.0 steps (0.5-step clicks) */
 #define TB_GATE_MAX_PCT  3200 /* 32 steps (7680 ticks at 960 PPQ) */

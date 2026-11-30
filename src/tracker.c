@@ -30,7 +30,7 @@ static int scale_pitch(int scale, int root, int note, int direction) {
     note = clamp(note, 0, 127);
     scale = clamp(scale, 0, TB_SCALES - 1);
     if (scale == TB_SCALE_RYTM) return clamp(note, 16, 27);
-    if (scale == TB_SCALE_MPC_DRUMS) return clamp(note, 36, 51);
+    if (scale == TB_SCALE_MPC_DRUMS) return clamp(note, TB_MPC_DRUM_BASE, TB_MPC_DRUM_BASE + 15);
     unsigned mask = SCALE_BITS[scale];
     root = clamp(root, 0, 11);
     if (mask & (1u << ((note - root + 120) % 12))) return note;
@@ -58,8 +58,8 @@ int tb_rytm_wrap(int note) {
 }
 
 int tb_mpc_drum_wrap(int note) {
-    int offset = (note - 36) % 16;
-    return 36 + (offset < 0 ? offset + 16 : offset);
+    int offset = (note - TB_MPC_DRUM_BASE) % 16;
+    return TB_MPC_DRUM_BASE + (offset < 0 ? offset + 16 : offset);
 }
 
 int tb_pattern_input_pitch(const TbPattern *p, int track, int note) {
