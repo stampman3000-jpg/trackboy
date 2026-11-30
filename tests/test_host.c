@@ -1780,7 +1780,9 @@ int main(void) {
         CHECK(nm_wait_rev(&nm, rev + 1) && nm_rev(&nm) == rev + 1);
         CHECK(!nm_has_note(&nm, 0, 60) && !nm_has_note(&nm, 0, 64));
         CHECK(!nm_has_note(&nm, 480, 67) && nm_has_note(&nm, 240, 62));
+        fx->setParameter(fx, param("select_mode"), 1);
         fx->setParameter(fx, param("select_mode"), 0);
+        CHECK(fx->getParameter(fx, param("select_mode")) == 0);
         fx->setParameter(fx, param("cell_33"), 1);
         rev = nm_rev(&nm);
         keyboard(fx, TB_REMOTE_PASTE);
@@ -1826,7 +1828,9 @@ int main(void) {
         display(fx, "port_status", text); CHECK(!strcmp(text, "NATIVE EDIT UNSAFE - CHECK CLIP"));
         fx->setParameter(fx, param("clear"), 1);
         CHECK(nm_rev(&nm) == rev && nm_has_note(&nm, 240, 65));
+        fx->setParameter(fx, param("select_mode"), 1);
         fx->setParameter(fx, param("select_mode"), 0);
+        CHECK(fx->getParameter(fx, param("select_mode")) == 0);
         fx->setParameter(fx, param("cell_9"), 1);
         struct timespec pause = { 0, 300000000L }; nanosleep(&pause, NULL);
         fx->setParameter(fx, param("clear"), 1);
@@ -2306,6 +2310,47 @@ int main(void) {
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
         pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
         pthread_mutex_destroy(&nm.mu);
+    }
+
+    /* Pass 2 P1(b): SELECT is a latched toggle on press edge; release does not clear it,
+     * host automation echoes do not self-cancel it, and a second press exits and clears. */
+    {
+        fx = VSTPluginMain(master); CHECK(fx);
+        fx->setParameter(fx, param("advance"), 0);
+        fx->setParameter(fx, param("cell_1"), 1); input(fx, 0x90, 60, 80);
+        fx->setParameter(fx, param("cell_9"), 1); input(fx, 0x90, 62, 90);
+        fx->setParameter(fx, param("cell_17"), 1); input(fx, 0x90, 64, 100);
+        fx->setParameter(fx, param("cell_25"), 1); input(fx, 0x90, 65, 110);
+        fx->setParameter(fx, param("cell_1"), 1);
+
+        /* Press and release SELECT -> latches ON and survives automation echo. */
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("select_mode"), 0);
+        for (int i = 0; i < 16; ++i) process(fx);
+        CHECK(fx->getParameter(fx, param("select_mode")) == 1);
+
+        /* Tap 3 steps (tapping row 2 twice to toggle it off): select_mode stays 1. */
+        fx->setParameter(fx, param("cell_17"), 1); /* row 3 on */
+        fx->setParameter(fx, param("cell_9"), 1);  /* row 2 on */
+        fx->setParameter(fx, param("cell_25"), 1); /* row 4 on */
+        fx->setParameter(fx, param("cell_9"), 1);  /* row 2 off */
+        for (int i = 0; i < 16; ++i) process(fx);
+        CHECK(fx->getParameter(fx, param("select_mode")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_1")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_9")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_17")) == 1);
+        CHECK(fx->getParameter(fx, param("cell_25")) == 1);
+
+        /* Second press + release exits SELECT and clears the multi-step mask. */
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("select_mode"), 0);
+        for (int i = 0; i < 16; ++i) process(fx);
+        CHECK(fx->getParameter(fx, param("select_mode")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_1")) == 1); /* cursor step only */
+        CHECK(fx->getParameter(fx, param("cell_9")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_17")) == 0);
+        CHECK(fx->getParameter(fx, param("cell_25")) == 0);
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
     }
 
     dlclose(fake);

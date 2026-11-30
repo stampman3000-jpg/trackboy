@@ -28,15 +28,26 @@ assert select['handle remapping']['map'] == [{'key': 'Data', 'value': f'Paramete
 assert any(a['onAction'] == 'Mouse Down' and a['handler'] == 'Toggle Switch' for a in select_def['actions'])
 select_button = next(c['componentData']['data'] for c in select_def['componentsData']
                      if c['componentData']['type'] == 'Button')
-assert select_button['onImage'] != select_button['offImage']
+assert select_button['onImage'] == select_button['offImage'] == 'sh_select_touch.png'
+with Image.open(skin / 'sh_select_touch.png') as stouch:
+    assert stouch.mode == 'RGBA' and stouch.getpixel((0, 0))[3] == 1 and stouch.size == (88, 42)
+select_images = [c for c in page if c['componentData'].get('name') in ('SELECT off', 'SELECT on')]
+assert len(select_images) == 2
+for image in select_images:
+    state = image['componentData']['name'].endswith(' on')
+    assert image['bounds']['additionalInvalidatingHandles'] == [
+        grid_mode, f'IndexedEnabling/{int(state)}/2/Parameter {params["select_mode"]}'
+    ]
+    assert image['bounds']['acceptsHWFocus'] == 'No'
+    assert page.index(image) < page.index(select)
 clear_step = next(c for c in page if c['componentData'].get('name') == 'CLR STEP')
 clear_track = next(c for c in page if c['componentData'].get('name') == 'CLR TRK')
 assert select['bounds']['bounds'].split()[2:] == clear_step['bounds']['bounds'].split()[2:]
 assert select['bounds']['bounds'].split()[2:] == clear_track['bounds']['bounds'].split()[2:]
 assert any(c['componentData'].get('name') == 'CLEAR TRACK' and
            track_mode in c['bounds']['additionalInvalidatingHandles'] for c in page)
-with Image.open(skin / select_button['offImage']) as select_off, \
-     Image.open(skin / select_button['onImage']) as select_on, \
+with Image.open(skin / 'sh_btn_select_mode_SELECT_off.png') as select_off, \
+     Image.open(skin / 'sh_btn_select_mode_SELECT_on.png') as select_on, \
      Image.open(skin / 'sh_btn_clear_CLR_STEP_off.png') as clear_off, \
      Image.open(skin / 'sh_seg_advance_mode_0_on.png') as hold_on:
     assert select_off.size == select_on.size == clear_off.size == (88, 42)

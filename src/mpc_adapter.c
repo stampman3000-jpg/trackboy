@@ -1939,7 +1939,14 @@ static void set_param(void *inst, const char *key, const char *val) {
         v = limit(v, 0, 2);
         if (s->ui_mode != v) { s->ui_mode = v; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "select_mode")) {
-        if (s->select_mode != (v != 0)) { s->select_mode = v != 0; s->changed |= CHANGED_ALL; }
+        if (v != 0) {
+            s->select_mode = !s->select_mode;
+            if (!s->select_mode) adapter_clear_range(s);
+            s->changed |= CHANGED_ALL;
+        } else if (s->select_mode) {
+            /* Release of a momentary host button while latched ON: re-sync host UI. */
+            s->changed |= CHANGED_ALL;
+        }
     } else if (!strcmp(key, "bridge_mode")) {
         int next_mode = v != 0;
         if (s->midi_mode != next_mode) {

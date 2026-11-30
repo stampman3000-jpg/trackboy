@@ -371,7 +371,7 @@ def _draw_button(w, h, label, variant='neutral', active=False):
     palettes = {
         'neutral': (('#533c6f', '#3d2c52', '#c8a3f5', '#9672c2', '#d7b9fa') if active else
                     ('#20222a', '#16181e', '#323642', '#424756', None)),
-        'select':  (('#46335e', '#332445', '#be9ce8', '#b78ce6', None) if active else
+        'select':  (('#46335e', '#332445', '#be9ce8', '#b78ce6', '#d7b9fa') if active else
                     ('#20222a', '#16181e', '#323642', '#424756', None)),
         'teal':    (('#236d5e', '#174e43', '#85e8d0', '#6bcab4', '#9ef5df') if active else
                     ('#14352f', '#0e2622', '#3c8575', '#4b9c8a', '#5bc8af')),
@@ -815,6 +815,29 @@ for _, page in pages:
             indicator['bounds']['additionalInvalidatingHandles'].append(
                 f'IndexedEnabling/{int(state == "on")}/2/Parameter {params[f"cycle_{i}"]}')
             page.insert(page.index(target), indicator)
+
+with Image.open(skin / 'sh_btn_select_mode_SELECT_off.png') as source:
+    Image.new('RGBA', source.size, (255, 255, 255, 1)).save(skin / 'sh_select_touch.png')
+for _, page in pages:
+    key = 'shTrig_select_mode_SELECT'
+    definition = defs[key]
+    button = next(p['componentData']['data'] for p in definition['componentsData'] if p['componentData']['type'] == 'Button')
+    button['onImage'] = button['offImage'] = 'sh_select_touch.png'
+    matches = [c for c in page if c['componentData']['type'] == key]
+    if len(matches) != 1:
+        raise SystemExit('Missing SELECT button')
+    target = matches[0]
+    for state in ('off', 'on'):
+        indicator = deepcopy(target)
+        indicator['componentData'] = {
+            'version': 1, 'name': f'SELECT {state}', 'type': 'Image',
+            'data': {'version': 2, 'imageType': 'Regular', 'colour': '0', 'image': f'sh_btn_select_mode_SELECT_{state}.png'},
+        }
+        indicator['handle remapping']['map'] = []
+        indicator['bounds']['acceptsHWFocus'] = 'No'
+        indicator['bounds']['additionalInvalidatingHandles'].append(
+            f'IndexedEnabling/{int(state == "on")}/2/Parameter {params["select_mode"]}')
+        page.insert(page.index(target), indicator)
 
 tui_path.write_text(json.dumps(tui, indent=2) + '\n')
 
