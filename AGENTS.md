@@ -4,7 +4,7 @@ Concise technical notes for future sessions maintaining the public Grid build of
 
 ## Dual-Mode Architecture (Native Bridge + MIDI Fallback)
 - **Auto-detects `/run/mpc-ext.sock`** (`src/mpc_ext_client.{h,c}`):
-  - When `mpc-clip-bridge` (`HELLO ready=1`) is present: enters **Native Mode** — Pattern 1 mirrors Main/Sequence (`row=0`), Patterns 2–8 mirror Clip Matrix Rows 1–7 (`row=1..7`).
+  - When `mpc-clip-bridge` (`HELLO ready=1`) is present: enters **Native Mode** — mirrors live Main/Sequence (`row=0`), and Patterns 1–8 swap clips on Row 0 via TrackBoy's in-RAM pattern bank.
   - Automatically skips `audio` tracks and TrackBoy's own host track (`plugin`/`name` containing `TrackBoy` or `TrackerBoy`).
   - When `/run/mpc-ext.sock` is absent (or bridge stops): falls back seamlessly to TrackBoy's original ALSA MIDI sequencer mode.
 - **Strict Threading Rule:** Never perform synchronous socket I/O in `get_param`, `set_param`, `midi`, `song_pos`, or `render`. All bridge I/O runs on `TbMpcExt`'s background pthread (`~5 Hz` `HELLO` `epoch`/`rev` polling via `pthread_cond_timedwait`, woken immediately on queued edits or pattern switches; UI reads via non-blocking `trylock` snapshots).

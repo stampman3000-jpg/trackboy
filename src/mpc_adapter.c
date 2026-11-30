@@ -1020,6 +1020,7 @@ static void native_push_slot(Adapter *s, int slot) {
         dst->initialized = 1;
         for (int t = 0; t < TB_MPC_EXT_MAX_COLS; ++t) {
             dst->lane[t] = s->mpc_snap.lane[t];
+            if (dst->lane[t].valid && !dst->lane[t].length) dst->lane[t].length = 16;
             native_lane_clear_steps(&dst->lane[t]);
         }
     } else {
@@ -1057,7 +1058,7 @@ static void native_push_slot(Adapter *s, int slot) {
         if (!dst->lane[t].valid) continue;
         uint8_t prev_len = s->mpc_snap.lane[t].length;
         s->mpc_snap.lane[t] = dst->lane[t];
-        if (dst->lane[t].length > 0 && dst->lane[t].length != prev_len) {
+        if (dst->lane[t].length > 0) {
             (void)tb_mpc_ext_queue_set_len(&s->mpc_ext, dst->lane[t].mpc_col, 0u,
                                            s->mpc_snap.epoch, (int64_t)dst->lane[t].length * 240);
         }

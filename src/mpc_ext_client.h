@@ -12,7 +12,7 @@
 #define TB_MPC_EXT_MAX_STEPS    64  /* matches TB_STEPS */
 #define TB_MPC_EXT_MAX_NOTES    512 /* per clip read buffer */
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
-#define TB_MPC_EXT_WRITE_Q      64  /* async write FIFO slots */
+#define TB_MPC_EXT_WRITE_Q      128 /* async write FIFO slots (fits 32-track SET_LEN + REPLACE_CLIP switches) */
 
 typedef struct TbMpcRawNote {
     int64_t tick;

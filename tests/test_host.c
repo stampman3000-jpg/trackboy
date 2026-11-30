@@ -139,6 +139,12 @@ typedef struct {
     MockMpcTrack tracks[16];
     int track_count;
     int64_t len_ticks;
+    int64_t col_len_ticks[16];
+    uint32_t set_len_calls[16];
+    int64_t last_set_len[16];
+    uint32_t replace_calls[16];
+    int drop_hellos;
+    int offline;
     MockMpcNote notes[64];
     int count;
     char path[96];
@@ -182,17 +188,22 @@ static void *native_mock_main(void *arg) {
             if (nm_read_ln(cfd, &m->stop, line, sizeof line) < 0) break;
             pthread_mutex_lock(&m->mu);
             if (!strcmp(line, "HELLO")) {
-                char r[320];
-                uint32_t ep = m->epoch ? m->epoch : 1u;
-                int cols = m->track_count > 0 ? m->track_count : 2;
-                if (m->project_name[0]) {
-                    snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=%u rev=%u project=\"%s\" ready=1 cols=%d rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
-                             ep, m->rev, m->project_name, cols);
+                if (m->offline || m->drop_hellos > 0) {
+                    if (m->drop_hellos > 0) m->drop_hellos--;
+                    nm_send_all(cfd, "ERR offline\n");
                 } else {
-                    snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=%u rev=%u ready=1 cols=%d rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
-                             ep, m->rev, cols);
+                    char r[320];
+                    uint32_t ep = m->epoch ? m->epoch : 1u;
+                    int cols = m->track_count > 0 ? m->track_count : 2;
+                    if (m->project_name[0]) {
+                        snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=%u rev=%u project=\"%s\" ready=1 cols=%d rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
+                                 ep, m->rev, m->project_name, cols);
+                    } else {
+                        snprintf(r, sizeof r, "OK proto=2 fw=3.10.1.12 caps=native_clips_rw,tracks,epoch,set_len epoch=%u rev=%u ready=1 cols=%d rows=9 sel_col=1 sel_row=0 seq_mode=1\n",
+                                 ep, m->rev, cols);
+                    }
+                    nm_send_all(cfd, r);
                 }
-                nm_send_all(cfd, r);
             } else if (!strcmp(line, "TRACKS")) {
                 if (m->track_count > 0) {
                     for (int i = 0; i < m->track_count; ++i) {
@@ -211,9 +222,11 @@ static void *native_mock_main(void *arg) {
                 if (m->track_count > 0) {
                     for (int i = 0; i < m->track_count; ++i) {
                         char r[128];
-                        int nc = (m->tracks[i].col == 1) ? m->count : 0;
+                        unsigned c = m->tracks[i].col;
+                        int nc = (c == 1) ? m->count : 0;
+                        int64_t lt = (c < 16 && m->col_len_ticks[c] > 0) ? m->col_len_ticks[c] : m->len_ticks;
                         snprintf(r, sizeof r, "CLIP col=%u row=0 state=4 notes=%d len=%lld sel=%d\n",
-                                 m->tracks[i].col, nc, (long long)m->len_ticks, m->tracks[i].col == 1 ? 1 : 0);
+                                 c, nc, (long long)lt, c == 1 ? 1 : 0);
                         nm_send_all(cfd, r);
                     }
                     char ebuf[64];
@@ -221,7 +234,8 @@ static void *native_mock_main(void *arg) {
                     nm_send_all(cfd, ebuf);
                 } else {
                     char r[256];
-                    snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", m->count, (long long)m->len_ticks);
+                    int64_t lt = m->col_len_ticks[1] > 0 ? m->col_len_ticks[1] : m->len_ticks;
+                    snprintf(r, sizeof r, "CLIP col=0 row=0 state=4 notes=0 len=3840 sel=0\nCLIP col=1 row=0 state=4 notes=%d len=%lld sel=1\nEND count=2\n", m->count, (long long)lt);
                     nm_send_all(cfd, r);
                 }
             } else if (!strcmp(line, "READ 1 0")) {
@@ -233,27 +247,37 @@ static void *native_mock_main(void *arg) {
                 char ebuf[64]; snprintf(ebuf, sizeof ebuf, "END count=%d\n", m->count); nm_send_all(cfd, ebuf);
             } else if (!strncmp(line, "READ ", 5)) {
                 nm_send_all(cfd, "END count=0\n");
-            } else if (!strncmp(line, "SET_LEN 1 0 ", 12)) {
-                long long lt = 3840; sscanf(line + 12, "%lld", &lt);
-                m->len_ticks = lt; m->rev++;
+            } else if (!strncmp(line, "SET_LEN ", 8)) {
+                unsigned col = 0, row = 0; long long lt = 3840;
+                sscanf(line + 8, "%u %u %lld", &col, &row, &lt);
+                if (col < 16) {
+                    m->col_len_ticks[col] = lt;
+                    m->set_len_calls[col]++;
+                    m->last_set_len[col] = lt;
+                }
+                if (col == 1) m->len_ticks = lt;
+                m->rev++;
                 char r[96]; snprintf(r, sizeof r, "OK len=%lld\n", lt); nm_send_all(cfd, r);
             } else if (!strncmp(line, "CLEAR 1 0", 9)) {
                 m->count = 0; m->rev++; nm_send_all(cfd, "OK removed=0\n");
-            } else if (!strncmp(line, "REPLACE 1 0 ", 12)) {
-                int nf = -1, cnt = 0; long long t0 = 0, t1 = 0;
-                sscanf(line + 12, "%d %lld %lld %d", &nf, &t0, &t1, &cnt);
-                int out_n = 0;
-                for (int i = 0; i < m->count; ++i) {
-                    if (t1 > t0 && m->notes[i].tick >= t0 && m->notes[i].tick < t1 && (nf < 0 || m->notes[i].note == nf)) continue;
-                    m->notes[out_n++] = m->notes[i];
+            } else if (!strncmp(line, "REPLACE ", 8)) {
+                unsigned col = 0, row = 0; int nf = -1, cnt = 0; long long t0 = 0, t1 = 0;
+                sscanf(line + 8, "%u %u %d %lld %lld %d", &col, &row, &nf, &t0, &t1, &cnt);
+                if (col < 16) m->replace_calls[col]++;
+                if (col == 1) {
+                    int out_n = 0;
+                    for (int i = 0; i < m->count; ++i) {
+                        if (t1 > t0 && m->notes[i].tick >= t0 && m->notes[i].tick < t1 && (nf < 0 || m->notes[i].note == nf)) continue;
+                        m->notes[out_n++] = m->notes[i];
+                    }
+                    m->count = out_n;
                 }
-                m->count = out_n;
                 pthread_mutex_unlock(&m->mu);
                 for (int i = 0; i < cnt; ++i) {
                     char nl[128];
                     if (nm_read_ln(cfd, &m->stop, nl, sizeof nl) < 0) break;
                     int note_v = 60, vel_v = 100, prob_v = 100; long long tk = 0, ln = 240;
-                    if (sscanf(nl, "%d %lld %d %lld %d", &note_v, &tk, &vel_v, &ln, &prob_v) >= 4) {
+                    if (col == 1 && sscanf(nl, "%d %lld %d %lld %d", &note_v, &tk, &vel_v, &ln, &prob_v) >= 4) {
                         pthread_mutex_lock(&m->mu);
                         if (m->count < 64) m->notes[m->count++] = (MockMpcNote){ tk, ln, note_v, vel_v, prob_v };
                         pthread_mutex_unlock(&m->mu);
@@ -309,6 +333,18 @@ static int nm_wait_note(NativeMock *m, int64_t tick, int note, int expected_coun
         pthread_mutex_unlock(&m->mu);
         if (ok) return 1;
         struct timespec ts = { 0, 10000000 };
+        nanosleep(&ts, NULL);
+    }
+    return 0;
+}
+
+static int nm_wait_set_len(NativeMock *m, unsigned col, uint32_t expected_calls, int64_t expected_ticks) {
+    for (int i = 0; i < 100; ++i) {
+        pthread_mutex_lock(&m->mu);
+        int ok = (m->set_len_calls[col] >= expected_calls && m->last_set_len[col] == expected_ticks);
+        pthread_mutex_unlock(&m->mu);
+        if (ok) return 1;
+        struct timespec ts = { 0, 10000000L };
         nanosleep(&ts, NULL);
     }
     return 0;
@@ -1791,6 +1827,61 @@ int main(void) {
         fx->setParameter(fx, param("clear"), 1);
         CHECK(nm_wait_rev(&nm, rev + 1));
         CHECK(!nm_has_note(&nm, 240, 65) && nm_has_note(&nm, 0, 60) && nm_has_note(&nm, 480, 70));
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
+    /* P1 (a): Pattern switch always sends SET_LEN per valid lane with the slot's length. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1; nm.len_ticks = 3840;
+        nm.track_count = 3;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
+        nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "Bass", "" };
+        nm.col_len_ticks[1] = 3840; /* 16 steps */
+        nm.col_len_ticks[2] = 7680; /* 32 steps */
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };
+        nm.count = 1;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p1a_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        /* Switch P1 -> P2 (same cached lengths): both lanes must still receive SET_LEN. */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 1, 3840));
+        CHECK(nm_wait_set_len(&nm, 2, 1, 7680));
+
+        /* Change P2 col 1 length to 8 steps (1920 ticks), switch back to P1 -> restores col 1=3840 and re-sends col 2=7680. */
+        fx->setParameter(fx, param("length"), 7.0f / 63.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 2, 1920));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 3, 3840));
+        CHECK(nm_wait_set_len(&nm, 2, 2, 7680));
+        CHECK(nm_wait_note(&nm, 0, 36, 1));
+
+        /* Copy P1 -> Paste onto P3 carries lengths and sends SET_LEN for both lanes. */
+        fx->setParameter(fx, param("copy_pattern"), 1);
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 4, 3840));
+        CHECK(nm_wait_set_len(&nm, 2, 3, 7680));
+        fx->setParameter(fx, param("paste_pattern"), 1);
+        CHECK(nm_wait_set_len(&nm, 1, 5, 3840));
+        CHECK(nm_wait_set_len(&nm, 2, 4, 7680));
+
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
         pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
