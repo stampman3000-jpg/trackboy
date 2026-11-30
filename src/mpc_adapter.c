@@ -100,6 +100,7 @@ typedef struct {
     uint64_t native_copied_mask, copied_mask;
     int native_have_step;
     int native_bank_valid;
+    int native_bank_restored;
     uint32_t native_bank_epoch;
     char native_bank_project[48];
     int native_switch_guard;
@@ -713,14 +714,26 @@ static int sync_mpc_ext(Adapter *s) {
             int skip_capture = s->native_skip_capture;
             if (project_changed) {
                 if (s->view_loaded) native_persist_view(s);
-                memset(s->native_slots, 0, sizeof s->native_slots);
-                s->native_bank_valid = 1;
-                s->native_bank_epoch = fresh.epoch;
-                snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh.project_name);
-                s->native_switch_guard = 0;
-                s->native_skip_capture = 0;
-                s->native_saved_slot = -1;
-                skip_capture = 0;
+                if (s->native_bank_restored) {
+                    /* First snapshot after state reload: keep restored slots, bind to live project,
+                     * and skip capture until the user edits so live Row 0 doesn't clobber active slot. */
+                    s->native_bank_restored = 0;
+                    s->native_bank_valid = 1;
+                    s->native_bank_epoch = fresh.epoch;
+                    snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh.project_name);
+                    s->native_switch_guard = 0;
+                    s->native_skip_capture = 1;
+                    skip_capture = 1;
+                } else {
+                    memset(s->native_slots, 0, sizeof s->native_slots);
+                    s->native_bank_valid = 1;
+                    s->native_bank_epoch = fresh.epoch;
+                    snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh.project_name);
+                    s->native_switch_guard = 0;
+                    s->native_skip_capture = 0;
+                    s->native_saved_slot = -1;
+                    skip_capture = 0;
+                }
                 s->cursor_mpc_col = -1;
                 s->native_sel_col = 0;
                 s->clipboard_notice_frames = 0;
@@ -1259,6 +1272,316 @@ static void switch_native_pattern_cb(void *adapter, int slot) {
     tb_select_pattern(&s->engine, slot);
     if (s->mpc_snap.connected) native_push_slot(s, slot);
     s->changed |= CHANGED_ALL;
+}
+
+/* ---- Sparse native pattern bank persistence (|NB1:<base64>) ------------- */
+static const char NB_B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static uint32_t nb_crc32(const uint8_t *p, size_t n) {
+    static const uint32_t tbl[16] = {
+        0x00000000u, 0x1db71064u, 0x3b6e20c8u, 0x26d930acu,
+        0x76dc4190u, 0x6b6b51f4u, 0x4db26158u, 0x5005713cu,
+        0xedb88320u, 0xf00f9344u, 0xd6d6a3e8u, 0xcb61b38cu,
+        0x9b64c2b0u, 0x86d3d2d4u, 0xa00ae278u, 0xbdbdf21cu
+    };
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; ++i) {
+        c ^= p[i];
+        c = (c >> 4) ^ tbl[c & 15u];
+        c = (c >> 4) ^ tbl[c & 15u];
+    }
+    return ~c;
+}
+
+static int nb_un64(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+typedef struct {
+    int active_slot;
+    int restore_active;
+    uint8_t slot_used;
+    uint8_t swing;
+    uint8_t global_key;
+    uint8_t global_key_initialized;
+    uint8_t input_scale;
+    uint8_t global_scale;
+    uint8_t global_root;
+    uint8_t global_origin;
+    uint8_t scale[TB_PATTERNS][TB_TRACKS];
+    uint8_t root[TB_PATTERNS][TB_TRACKS];
+} NbCompactMeta;
+
+static int has_extra_native_slots(const Adapter *s) {
+    for (int i = 1; i < TB_PATTERNS; ++i) {
+        if (s->native_slots[i].initialized) return 1;
+    }
+    if (s->engine.active_slot > 0 && s->mpc_snap.connected) return 1;
+    return 0;
+}
+
+static int midi_engine_patterns_blank(const TbEngine *e) {
+    uint8_t extra4[4] = {0, 0, 1, 1};
+    if (e->ext_hooks && e->ext_hooks->save_extra && e->ext_hooks->save_extra(e, extra4) != 0)
+        return 0;
+    for (int i = 0; i < TB_PATTERNS; ++i) {
+        const TbPattern *p = (i == e->active_slot) ? &e->pattern : &e->slots[i];
+        for (int t = 0; t < TB_TRACKS; ++t) {
+            const TbTrack *tr = &p->track[t];
+            if (tr->destination || tr->velocity_mode || tr->velocity_scale != 100 || tr->velocity_fixed != 100)
+                return 0;
+            if (i != e->active_slot &&
+                (tr->channel != (uint8_t)t || tr->muted || tr->length != 16 || tr->division != 3 ||
+                 tr->default_velocity != 100 || tr->default_gate != 80 || tr->bend_range != 2))
+                return 0;
+            for (int st = 0; st < TB_STEPS; ++st) {
+                const TbStep *ss = &tr->step[st];
+                if (ss->note != TB_REST || ss->roll_length || ss->roll_end_velocity || ss->key_anchor ||
+                    ss->velocity || ss->gate || ss->bend_set || ss->timing_set ||
+                    ss->hits || ss->rate || ss->period || ss->offset || ss->cycles)
+                    return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Encodes initialized native slots sparsely into out as "|NB1:<base64>".
+ * Returns written length (excluding NUL), or 0 if it would not fit in cap. */
+static size_t native_bank_encode(const Adapter *s, int compact_meta, char *out, size_t cap) {
+    if (!out || cap < 16) return 0;
+    size_t max_b64 = cap - 6; /* "|NB1:" + NUL */
+    size_t raw_cap = (max_b64 / 4) * 3;
+    if (raw_cap < 16) return 0;
+    uint8_t *raw = malloc(raw_cap);
+    if (!raw) return 0;
+
+    uint8_t slot_mask = 0;
+    for (int i = 0; i < TB_PATTERNS; ++i) {
+        if (s->native_slots[i].initialized || (i == s->engine.active_slot && s->mpc_snap.connected))
+            slot_mask |= (uint8_t)(1u << i);
+    }
+
+    size_t k = 0;
+    raw[k++] = 'N';
+    raw[k++] = 'B';
+    raw[k++] = 1;
+    raw[k++] = (uint8_t)((s->engine.active_slot & 7) | (compact_meta ? 0x80u : 0u));
+    raw[k++] = slot_mask;
+
+    if (compact_meta) {
+        const TbEngine *e = &s->engine;
+        if (k + 4 + TB_PATTERNS * TB_TRACKS > raw_cap - 4) { free(raw); return 0; }
+        raw[k++] = e->slot_used;
+        raw[k++] = e->pattern.swing;
+        raw[k++] = (uint8_t)((e->pattern.global_key & 1u) |
+                             ((e->pattern.global_key_initialized & 1u) << 1) |
+                             ((e->pattern.input_scale & 1u) << 2) |
+                             ((e->pattern.global_scale & 7u) << 3));
+        raw[k++] = (uint8_t)((e->pattern.global_root & 0x0fu) |
+                             ((e->pattern.global_origin & 0x0fu) << 4));
+        for (int sl = 0; sl < TB_PATTERNS; ++sl) {
+            const TbPattern *pp = (sl == e->active_slot) ? &e->pattern : &e->slots[sl];
+            for (int t = 0; t < TB_TRACKS; ++t) {
+                raw[k++] = (uint8_t)((pp->track[t].scale & 0x0fu) |
+                                     ((pp->track[t].root & 0x0fu) << 4));
+            }
+        }
+    }
+
+    int overflow = 0;
+    for (int sl = 0; sl < TB_PATTERNS && !overflow; ++sl) {
+        if (!(slot_mask & (1u << sl))) continue;
+        const TbMpcLane *lanes = (sl == s->engine.active_slot && s->mpc_snap.connected && !s->native_skip_capture)
+            ? s->mpc_snap.lane : s->native_slots[sl].lane;
+        uint8_t lane_cnt = 0;
+        for (int t = 0; t < TB_MPC_EXT_MAX_COLS; ++t) {
+            if (lanes[t].valid && !lanes[t].view_only && lanes[t].mpc_col <= 255u) lane_cnt++;
+        }
+        if (k + 1 > raw_cap - 4) { overflow = 1; break; }
+        raw[k++] = lane_cnt;
+        for (int t = 0; t < TB_MPC_EXT_MAX_COLS && !overflow; ++t) {
+            const TbMpcLane *ml = &lanes[t];
+            if (!ml->valid || ml->view_only || ml->mpc_col > 255u) continue;
+            uint16_t ncnt = 0;
+            for (int st = 0; st < TB_MPC_EXT_MAX_STEPS; ++st) ncnt = (uint16_t)(ncnt + ml->step[st].count);
+            if (k + 4 > raw_cap - 4) { overflow = 1; break; }
+            raw[k++] = (uint8_t)ml->mpc_col;
+            raw[k++] = ml->length ? ml->length : 16;
+            raw[k++] = (uint8_t)(ncnt & 0xffu);
+            raw[k++] = (uint8_t)((ncnt >> 8) & 0xffu);
+            for (int st = 0; st < TB_MPC_EXT_MAX_STEPS && !overflow; ++st) {
+                const TbMpcCell *mc = &ml->step[st];
+                for (unsigned vi = 0; vi < mc->count; ++vi) {
+                    const TbMpcVoice *v = &mc->voice[vi];
+                    int vel = limit(v->velocity ? v->velocity : 100, 1, 127);
+                    int note = limit(v->note, 0, 127);
+                    int prob = limit(v->prob, 0, 100);
+                    int tick_off = limit(v->tick_off, -120, 119);
+                    uint16_t len_t = v->len_ticks ? v->len_ticks
+                        : (uint16_t)limit((int)lround((double)limit(v->gate ? v->gate : 100, 1, TB_GATE_MAX_PCT) * 2.4), 1, 65535);
+                    if (len_t == 240 && prob == 100 && tick_off == 0) {
+                        if (k + 3 > raw_cap - 4) { overflow = 1; break; }
+                        raw[k++] = (uint8_t)(st & 0x7f);
+                        raw[k++] = (uint8_t)note;
+                        raw[k++] = (uint8_t)vel;
+                    } else {
+                        int has_prob = (prob != 100);
+                        int has_off = (tick_off != 0);
+                        size_t need = 5u + (size_t)has_prob + (size_t)has_off;
+                        if (k + need > raw_cap - 4) { overflow = 1; break; }
+                        raw[k++] = (uint8_t)(0x80u | (unsigned)(st & 0x7f));
+                        raw[k++] = (uint8_t)((has_off ? 0x80u : 0u) | (unsigned)note);
+                        raw[k++] = (uint8_t)((has_prob ? 0x80u : 0u) | (unsigned)vel);
+                        raw[k++] = (uint8_t)(len_t & 0xffu);
+                        raw[k++] = (uint8_t)((len_t >> 8) & 0xffu);
+                        if (has_prob) raw[k++] = (uint8_t)prob;
+                        if (has_off) raw[k++] = (uint8_t)(int8_t)tick_off;
+                    }
+                }
+            }
+        }
+    }
+    if (overflow || k + 4 > raw_cap) { free(raw); return 0; }
+    uint32_t crc = nb_crc32(raw, k);
+    for (int i = 0; i < 4; ++i) raw[k++] = (uint8_t)(crc >> (i * 8));
+
+    size_t b64_len = ((k + 2) / 3) * 4;
+    if (5 + b64_len + 1 > cap) { free(raw); return 0; }
+    memcpy(out, "|NB1:", 5);
+    size_t n = 5;
+    for (size_t i = 0; i < k; i += 3) {
+        uint32_t v = (uint32_t)raw[i] << 16;
+        if (i + 1 < k) v |= (uint32_t)raw[i + 1] << 8;
+        if (i + 2 < k) v |= raw[i + 2];
+        out[n++] = NB_B64[(v >> 18) & 63];
+        out[n++] = NB_B64[(v >> 12) & 63];
+        out[n++] = (i + 1 < k) ? NB_B64[(v >> 6) & 63] : '=';
+        out[n++] = (i + 2 < k) ? NB_B64[v & 63] : '=';
+    }
+    out[n] = '\0';
+    free(raw);
+    return n;
+}
+
+static int native_bank_decode(const char *b64, size_t b64_len, NativePatternSlot out_slots[TB_PATTERNS],
+                              NbCompactMeta *meta) {
+    if (!b64 || b64_len < 12 || (b64_len % 4) != 0 || !meta) return 0;
+    size_t raw_cap = (b64_len / 4) * 3;
+    uint8_t *raw = malloc(raw_cap);
+    if (!raw) return 0;
+    size_t raw_len = 0;
+    for (size_t i = 0; i < b64_len; i += 4) {
+        int a = nb_un64(b64[i]), b = nb_un64(b64[i + 1]);
+        int c = (b64[i + 2] == '=') ? -2 : nb_un64(b64[i + 2]);
+        int d = (b64[i + 3] == '=') ? -2 : nb_un64(b64[i + 3]);
+        if (a < 0 || b < 0 || c == -1 || d == -1 || (c == -2 && d != -2)) { free(raw); return 0; }
+        uint32_t v = ((uint32_t)a << 18) | ((uint32_t)b << 12) |
+                     ((uint32_t)(c < 0 ? 0 : c) << 6) | (uint32_t)(d < 0 ? 0 : d);
+        raw[raw_len++] = (uint8_t)(v >> 16);
+        if (c >= 0) raw[raw_len++] = (uint8_t)(v >> 8);
+        if (d >= 0) raw[raw_len++] = (uint8_t)v;
+        if ((c == -2 || d == -2) && i + 4 != b64_len) { free(raw); return 0; }
+    }
+    if (raw_len < 9 || raw[0] != 'N' || raw[1] != 'B' || raw[2] != 1) { free(raw); return 0; }
+    uint32_t want_crc = (uint32_t)raw[raw_len - 4] | ((uint32_t)raw[raw_len - 3] << 8) |
+                        ((uint32_t)raw[raw_len - 2] << 16) | ((uint32_t)raw[raw_len - 1] << 24);
+    if (nb_crc32(raw, raw_len - 4) != want_crc) { free(raw); return 0; }
+
+    size_t end = raw_len - 4;
+    size_t p = 3;
+    uint8_t hdr_act = raw[p++];
+    uint8_t slot_mask = raw[p++];
+    memset(meta, 0, sizeof *meta);
+    meta->active_slot = hdr_act & 7;
+    meta->restore_active = (hdr_act & 0x80u) != 0;
+    if (meta->restore_active) {
+        if (p + 4 + TB_PATTERNS * TB_TRACKS > end) { free(raw); return 0; }
+        meta->slot_used = raw[p++];
+        meta->swing = raw[p++];
+        uint8_t gf = raw[p++];
+        uint8_t gr = raw[p++];
+        meta->global_key = gf & 1u;
+        meta->global_key_initialized = (gf >> 1) & 1u;
+        meta->input_scale = (gf >> 2) & 1u;
+        meta->global_scale = (gf >> 3) & 7u;
+        meta->global_root = gr & 0x0fu;
+        meta->global_origin = (gr >> 4) & 0x0fu;
+        if (meta->swing < 50 || meta->swing > 75 || meta->global_scale >= TB_SCALES ||
+            meta->global_root >= 12 || meta->global_origin >= 12) { free(raw); return 0; }
+        for (int sl = 0; sl < TB_PATTERNS; ++sl) {
+            for (int t = 0; t < TB_TRACKS; ++t) {
+                uint8_t sr = raw[p++];
+                meta->scale[sl][t] = sr & 0x0fu;
+                meta->root[sl][t] = (sr >> 4) & 0x0fu;
+                if (meta->scale[sl][t] >= TB_SCALES || meta->root[sl][t] >= 12) { free(raw); return 0; }
+            }
+        }
+    }
+
+    memset(out_slots, 0, sizeof(NativePatternSlot) * TB_PATTERNS);
+    for (int sl = 0; sl < TB_PATTERNS; ++sl) {
+        if (!(slot_mask & (1u << sl))) continue;
+        if (p >= end) { free(raw); return 0; }
+        uint8_t lcnt = raw[p++];
+        if (lcnt > TB_MPC_EXT_MAX_COLS) { free(raw); return 0; }
+        NativePatternSlot *ns = &out_slots[sl];
+        ns->initialized = 1;
+        for (uint8_t li = 0; li < lcnt; ++li) {
+            if (p + 4 > end) { free(raw); return 0; }
+            uint8_t col = raw[p++];
+            uint8_t len = raw[p++];
+            uint16_t ncnt = (uint16_t)(raw[p] | ((uint16_t)raw[p + 1] << 8));
+            p += 2;
+            TbMpcLane *ml = &ns->lane[li];
+            memset(ml, 0, sizeof *ml);
+            native_lane_clear_steps(ml);
+            ml->valid = 1;
+            ml->mpc_col = col;
+            ml->has_clip = (uint8_t)(ncnt > 0 ? 1 : 0);
+            ml->length = (len >= 1 && len <= TB_MPC_EXT_MAX_STEPS) ? len : 16;
+            ml->note_count = ncnt;
+            for (uint16_t ni = 0; ni < ncnt; ++ni) {
+                if (p + 3 > end) { free(raw); return 0; }
+                uint8_t b0 = raw[p++], b1 = raw[p++], b2 = raw[p++];
+                int st = b0 & 0x7f;
+                int note = b1 & 0x7f;
+                int vel = b2 & 0x7f;
+                uint16_t len_t = 240;
+                int prob = 100;
+                int tick_off = 0;
+                if (b0 & 0x80u) {
+                    int has_off = (b1 & 0x80u) != 0;
+                    int has_prob = (b2 & 0x80u) != 0;
+                    size_t need = 2u + (size_t)has_prob + (size_t)has_off;
+                    if (p + need > end) { free(raw); return 0; }
+                    len_t = (uint16_t)(raw[p] | ((uint16_t)raw[p + 1] << 8));
+                    p += 2;
+                    if (has_prob) prob = raw[p++];
+                    if (has_off) tick_off = (int)(int8_t)raw[p++];
+                }
+                if (st < 0 || st >= TB_MPC_EXT_MAX_STEPS) continue;
+                TbMpcVoice v;
+                memset(&v, 0, sizeof v);
+                v.note = (int16_t)limit(note, 0, 127);
+                v.velocity = (uint8_t)limit(vel ? vel : 1, 1, 127);
+                v.prob = (uint8_t)limit(prob, 0, 100);
+                v.tick_off = (int16_t)limit(tick_off, -120, 119);
+                v.timing = (int8_t)limit((int)lround((double)v.tick_off * 100.0 / 240.0), -50, 50);
+                v.timing_set = (uint8_t)(v.tick_off != 0 ? 1 : 0);
+                v.len_ticks = len_t ? len_t : 240;
+                v.gate = (uint16_t)limit((int)lround((double)v.len_ticks * 100.0 / 240.0), 1, TB_GATE_MAX_PCT);
+                (void)native_cell_insert_voice(&ml->step[st], &v);
+            }
+        }
+    }
+    free(raw);
+    return p == end;
 }
 
 static const TbMpcLane *get_native_slot_lane_cb(void *adapter, int slot, int track) {
@@ -2566,21 +2889,95 @@ static void set_param(void *inst, const char *key, const char *val) {
         size_t vlen = strlen(val), slen = sizeof suffix - 1;
         if (vlen >= slen && !memcmp(val + vlen - slen, suffix, slen)) {
             loaded_midi_mode = 1;
-            stripped = malloc(vlen - slen + 1);
-            if (!stripped) return;
-            memcpy(stripped, val, vlen - slen);
-            stripped[vlen - slen] = '\0';
+            vlen -= slen;
+        }
+        int have_nb = 0;
+        NativePatternSlot *nb_slots = NULL;
+        NbCompactMeta nb_meta;
+        memset(&nb_meta, 0, sizeof nb_meta);
+        /* Scan for optional "|NB1:<base64>" section before the base TB payload ends. */
+        const char *nb_tag = NULL;
+        for (size_t i = 0; i + 5 <= vlen; ++i) {
+            if (!memcmp(val + i, "|NB1:", 5)) { nb_tag = val + i; break; }
+        }
+        size_t base_len = vlen;
+        if (nb_tag) {
+            const char *b64 = nb_tag + 5;
+            size_t b64_len = (size_t)((val + vlen) - b64);
+            nb_slots = calloc(TB_PATTERNS, sizeof *nb_slots);
+            if (!nb_slots || !native_bank_decode(b64, b64_len, nb_slots, &nb_meta)) {
+                free(nb_slots);
+                return;
+            }
+            have_nb = 1;
+            base_len = (size_t)(nb_tag - val);
+        }
+        if (base_len != strlen(val)) {
+            stripped = malloc(base_len + 1);
+            if (!stripped) { free(nb_slots); return; }
+            memcpy(stripped, val, base_len);
+            stripped[base_len] = '\0';
             src = stripped;
         }
         uint32_t saved_id = 0;
         int wrapped = !strncmp(src, "TBP:", 4);
-        if (wrapped && !parse_port_envelope(src, &saved_id)) { free(stripped); return; }
+        if (wrapped && !parse_port_envelope(src, &saved_id)) { free(stripped); free(nb_slots); return; }
         if (tb_load(e, wrapped ? src + 16 : src)) {
             s->midi_mode = loaded_midi_mode;
             if (!s->midi_mode) tb_stop(e);
+            if (have_nb && nb_meta.restore_active) {
+                e->pattern.swing = nb_meta.swing;
+                e->pattern.global_key = nb_meta.global_key;
+                e->pattern.global_key_initialized = nb_meta.global_key_initialized;
+                e->pattern.input_scale = nb_meta.input_scale;
+                e->pattern.global_scale = nb_meta.global_scale;
+                e->pattern.global_root = nb_meta.global_root;
+                e->pattern.global_origin = nb_meta.global_origin;
+                for (int sl = 0; sl < TB_PATTERNS; ++sl) {
+                    TbPattern *pp = (sl == e->active_slot) ? &e->pattern : &e->slots[sl];
+                    for (int t = 0; t < TB_TRACKS; ++t) {
+                        pp->track[t].scale = nb_meta.scale[sl][t];
+                        pp->track[t].root = nb_meta.root[sl][t];
+                    }
+                }
+                e->slot_used = (uint8_t)(nb_meta.slot_used | (1u << nb_meta.active_slot));
+                if (nb_meta.active_slot != e->active_slot) {
+                    e->slots[e->active_slot] = e->pattern;
+                    e->active_slot = (uint8_t)nb_meta.active_slot;
+                    e->pattern = e->slots[e->active_slot];
+                    e->pattern.swing = nb_meta.swing;
+                    e->pattern.global_key = nb_meta.global_key;
+                    e->pattern.global_key_initialized = nb_meta.global_key_initialized;
+                    e->pattern.input_scale = nb_meta.input_scale;
+                    e->pattern.global_scale = nb_meta.global_scale;
+                    e->pattern.global_root = nb_meta.global_root;
+                    e->pattern.global_origin = nb_meta.global_origin;
+                    for (int t = 0; t < TB_TRACKS; ++t) {
+                        e->pattern.track[t].scale = nb_meta.scale[e->active_slot][t];
+                        e->pattern.track[t].root = nb_meta.root[e->active_slot][t];
+                    }
+                }
+            }
             adapter_reset_selection(s);
             audition_off(s);
             if (wrapped && !assign_port_identity(s, saved_id)) s->port_conflict = 1;
+            if (have_nb) {
+                memcpy(s->native_slots, nb_slots, sizeof s->native_slots);
+                s->native_skip_capture = 1;
+                s->native_saved_slot = e->active_slot;
+                s->native_switch_guard = 0;
+                if (s->mpc_snap.connected) {
+                    s->native_bank_restored = 0;
+                    s->native_bank_valid = 1;
+                    s->native_bank_epoch = s->mpc_snap.epoch;
+                    snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", s->mpc_snap.project_name);
+                } else {
+                    s->native_bank_restored = 1;
+                    s->native_bank_valid = 0;
+                }
+            } else {
+                s->native_bank_restored = 0;
+            }
             (void)sync_mpc_ext(s);
             s->changed |= CHANGED_ALL;
             if (s->ext_ui_hooks && s->ext_ui_hooks->on_load_state) {
@@ -2589,6 +2986,7 @@ static void set_param(void *inst, const char *key, const char *val) {
             }
         }
         free(stripped);
+        free(nb_slots);
     }
 }
 
@@ -2973,14 +3371,54 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     }
     if (!strcmp(key, "state")) {
         if (n <= 16 || snprintf(buf, (size_t)n, "TBP:%08x:%02x:", (unsigned)s->port_id, port_id_check(s->port_id)) != 16) return 0;
-        size_t saved = tb_save(&s->engine, buf + 16, (size_t)n - 16);
+        static const char midi_suffix[] = "|MODE=MIDI";
+        size_t midi_need = s->midi_mode ? (sizeof midi_suffix - 1) : 0;
+        int want_nb = has_extra_native_slots(s);
+        int compact_meta = want_nb && midi_engine_patterns_blank(&s->engine);
+        size_t saved = 0;
+        if (compact_meta) {
+            TbEngine *tmp = malloc(sizeof *tmp);
+            if (!tmp) return 0;
+            *tmp = s->engine;
+            tmp->active_slot = 0;
+            tmp->slot_used = 1;
+            tmp->pattern.swing = 50;
+            tmp->pattern.global_key = 0;
+            tmp->pattern.global_key_initialized = 0;
+            tmp->pattern.global_scale = 0;
+            tmp->pattern.global_root = 0;
+            tmp->pattern.global_origin = 0;
+            tmp->pattern.input_scale = 0;
+            for (int t = 0; t < TB_TRACKS; ++t) {
+                tmp->pattern.track[t].scale = 0;
+                tmp->pattern.track[t].root = 0;
+            }
+            for (int sl = 0; sl < TB_PATTERNS; ++sl) {
+                for (int t = 0; t < TB_TRACKS; ++t) {
+                    tmp->slots[sl].track[t].scale = 0;
+                    tmp->slots[sl].track[t].root = 0;
+                }
+            }
+            saved = tb_save(tmp, buf + 16, (size_t)n - 16);
+            free(tmp);
+        } else {
+            saved = tb_save(&s->engine, buf + 16, (size_t)n - 16);
+        }
         if (!saved) return 0;
         size_t total = saved + 16;
+        if (want_nb) {
+            size_t avail = (size_t)n > total + midi_need ? (size_t)n - total - midi_need : 0;
+            size_t nb_len = native_bank_encode(s, compact_meta, buf + total, avail);
+            if (!nb_len) {
+                if (compact_meta) return 0;
+            } else {
+                total += nb_len;
+            }
+        }
         if (s->midi_mode) {
-            static const char suffix[] = "|MODE=MIDI";
-            if (total + sizeof suffix > (size_t)n) return 0;
-            memcpy(buf + total, suffix, sizeof suffix);
-            total += sizeof suffix - 1;
+            if (total + sizeof midi_suffix > (size_t)n) return 0;
+            memcpy(buf + total, midi_suffix, sizeof midi_suffix);
+            total += sizeof midi_suffix - 1;
         }
         return (int)total;
     }
