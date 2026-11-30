@@ -1,6 +1,9 @@
-# P3 Design Note: Native Trig Conditions (Unrolling) & 128-Step Patterns
+# P3 Design Note: Native Trig Conditions (Unrolling), 128-Step Patterns & Native Bank Persistence
 
-Status: **Plan only** (not implemented).
+Status:
+- **§1 (Native Trig Conditions by Unrolling):** Plan only (not implemented).
+- **§2 (128-Step Patterns):** Implemented (`TB_STEPS = 128`, `TBF:` sparse state, `TbStepMask`, 512-note client-side `REPLACE` split).
+- **§3 (Persisted Native Pattern Bank `|NB1:`):** Implemented (sparse per-slot/per-lane encoding inside plugin state).
 
 ---
 
@@ -10,42 +13,49 @@ Status: **Plan only** (not implemented).
 TrackBoy's step conditions (`period`, `offset`, and 4-cycle bitmask `cycles`) are evaluated at runtime by `tb_core_step_condition()` in MIDI mode. In Native Mode, the MPC plays clips directly and MPC notes only store per-note `prob` (0–100%), with no deterministic `A:B` / cycle-mask trig condition.
 
 ### Proposed Design
-Compile a conditioned track of base length `L` steps and effective repeat count `C` passes into a plain MPC clip of length `U = L × C` steps (where `U ≤ TB_MPC_EXT_MAX_STEPS`, i.e., `≤ 64` today or `≤ 128` after §2).
+Compile a conditioned track of base length `L` steps and effective repeat count `C` passes into a plain MPC clip of length `U = L × C` steps (where `U ≤ TB_MPC_EXT_MAX_STEPS = 128`).
 
-1. **Computing `C` (unroll factor):**
+1. **Computing `C` (unroll factor & 128-step budget):**
    - For a track, take the LCM of every conditioned step's cycle count (`4` for a custom 4-cycle mask; `period` for `offset:period`).
-   - Only allow unrolling when `L × C ≤ max_steps` (e.g. a 16-step loop supports up to `C = 4` passes = 64 steps; a 32-step loop supports `C = 2` passes today, or `C = 4` once 128 steps lands).
-   - If a requested condition would push `L × C > max_steps`, clamp/reject it in the UI with a short notice (e.g. `"MAX 64 STEPS"` / `"MAX 128 STEPS"`).
+   - Only allow unrolling when `L × C ≤ 128`:
+     - `16`-step base loop → up to `C = 8` passes (`128` steps).
+     - `32`-step base loop → up to `C = 4` passes (`128` steps).
+     - `64`-step base loop → up to `C = 2` passes (`128` steps).
+   - If a requested condition would push `L × C > 128`, clamp/reject it in the UI with a short notice (`"MAX 128 STEPS"`).
 
-2. **Model & Grid View (Base Pass):**
+2. **Interaction with P2 View-Only Lanes:**
+   - **Never unroll a view-only lane:** if `ml->view_only != 0` (`TB_MPC_VIEW_ONLY_LEN` for clips `> 128` steps or boundary-rounding notes, or `TB_MPC_VIEW_ONLY_NOTES` when MPC reports `> 2048` notes), all condition edits are blocked by `native_lane_editable()` just like note edits.
+   - **TrackBoy-owned unrolled lanes stay editable:** because `U = L × C ≤ 128` and note placement stays within `[0, 128*240 - 121]`, an unrolled TrackBoy clip will never trigger `TB_MPC_VIEW_ONLY_LEN`.
+   - **External MPC growth / overflow:** if the user later lengthens an unrolled clip past 128 steps on the MPC or adds enough notes to exceed `TB_MPC_EXT_MAX_NOTES` (2,048), `poll_once()` marks the lane `view_only`; TrackBoy drops the condition overlay for that lane and displays it read-only without writing back.
+
+3. **Model & Grid View (Base Pass):**
    - Store a lightweight per-lane condition overlay in TrackBoy (per-slot, per-`mpc_col`): `base_len` (0 = not unrolled / normal clip), `unroll_cycles`, and per-base-step `{period, offset, cycles}` (for steps `0..base_len-1`).
    - When `base_len > 0`, the Grid displays and edits the **base pass** (`0..base_len-1`), showing the step's condition badge (`1:2`, `3:4`, `1-3-`) just like MIDI mode.
    - Playhead row wraps into the base pass (`play_row % base_len`), with an optional pass indicator (`PASS 2/4`) in the status bar so the user can see which cycle is currently playing.
 
-3. **Fan-Out of Edits, Rolls, and Copy/Paste:**
-   - **Single-step / chord / velocity / gate / timing / pitch / clear edit** on base step `s`: rewrite step `s` across all passes `p = 0..C-1` at clip step `p * base_len + s`, emitting the note(s) only on passes where `tb_step_condition_matches(cond, p)` is true and leaving other passes empty at that step. Send as a single clip-level `REPLACE` (or one per-step `REPLACE` per pass; full-clip `REPLACE` keeps it a single MPC Undo step).
+4. **Fan-Out of Edits, Rolls, and Copy/Paste:**
+   - **Single-step / chord / velocity / gate / timing / pitch / clear edit** on base step `s`: rewrite step `s` across all passes `p = 0..C-1` at clip step `p * base_len + s`, emitting the note(s) only on passes where `tb_step_condition_matches(cond, p)` is true and leaving other passes empty at that step. Send as a clip-level `REPLACE` (automatically chunked at 512 notes by `exec_write_op()` when dense).
    - **Rolls (`roll_length` / `rate` / `roll_end_velocity`):** generate the roll's `TbMpcRawNote` hits relative to step `s`, then clone them into every active pass `p` shifted by `p * base_len * 240` ticks (clamping any tail that crosses `U * 240`).
-   - **Length edit:** changing `length` updates `base_len`, recomputes `U = base_len * C` (rejecting or reducing `C` if `U > max_steps`), queues `SET_LEN` for `U * 240` ticks, and re-renders the unrolled clip.
+   - **Length edit:** changing `length` updates `base_len`, recomputes `U = base_len * C` (rejecting or reducing `C` if `U > 128`), queues `SET_LEN` for `U * 240` ticks, and re-renders the unrolled clip.
    - **Copy / Paste:**
      - Step/range copy copies the base-pass cell **plus** its condition metadata; pasting onto another step fans out across passes on the target lane (updating the target lane's `C` if needed).
      - Track/pattern copy carries both the base cells and condition overlay; switching native patterns pushes the already-unrolled clip (`SET_LEN U` + `REPLACE`).
 
-4. **Round-Trip (MPC Clip → Conditions):**
-   - **When MPC edits a clip externally or after plugin reload:**
-     - **Lossless path (optional sidecar):** persist the small per-slot condition overlay alongside TrackBoy's state chunk (or per-project view store) keyed by `(slot, mpc_col)` with a content hash of the unrolled clip. If the live clip matches the hash on reload, restore the exact `base_len` and step conditions immediately.
-     - **Inference fallback (no sidecar or external MPC edit):** attempt period detection on the readback clip of length `U`: test candidate divisors `base_len` (`U/4`, `U/3`, `U/2`, preferring 16/8/32). A candidate matches if every step `s ∈ [0..base_len-1]` has identical note/vel/gate/timing across all passes where it is non-empty, and the occupied pass bitmask corresponds to a valid `period`/`offset` or 4-cycle mask.
-     - **Degradation on conflict:** if the user edits one pass directly on the MPC touchscreen (making pass 1 differ from pass 3), inference fails cleanly → drop the condition overlay for that lane and display the full `U`-step clip as a normal flat clip (never silently discard the user's MPC edit).
+5. **Round-Trip (MPC Clip → Conditions):**
+   - **Lossless path (optional `|NB2:` or overlay section):** persist the small per-slot condition overlay inside TrackBoy's state chunk keyed by `(slot, mpc_col)` alongside a CRC32/hash of the unrolled clip notes. On reload, if the live clip matches the hash, restore `base_len` and step conditions immediately without pushing anything to the MPC.
+   - **Inference fallback (no overlay or external MPC edit):** attempt period detection on the readback clip of length `U`: test candidate divisors `base_len` (`U/4`, `U/3`, `U/2`, preferring 16/8/32). A candidate matches if every step `s ∈ [0..base_len-1]` has identical note/vel/gate/timing across all passes where it is non-empty, and the occupied pass bitmask corresponds to a valid `period`/`offset` or 4-cycle mask.
+   - **Degradation on conflict:** if the user edits one pass directly on the MPC touchscreen (making pass 1 differ from pass 3), inference fails cleanly → drop the condition overlay for that lane and display the full `U`-step clip as a normal flat clip (never silently discard the user's MPC edit).
 
 ### Effort & Risk
-- **Effort:** Medium (~3–5 days, ~450–700 LOC across `mpc_adapter.c`, `state.c` / view store, and host tests; no bridge changes required).
-- **Risk:** Medium-High.
-  - **Batch cap:** `mpc-clip-bridge` caps a single `REPLACE` at `CB_MAX_BATCH_NOTES = 512` notes (`proto.h`). Dense 4-voice chords + rolls unrolled ×4 can approach or exceed 512 notes and require chunked region `REPLACE`s (which splits MPC Undo).
-  - **Track vs. sequence length:** unrolling a 16-step track ×4 requires a 64-step track loop (4 bars). As found in P1, `SET_LEN` sets the track loop length, not the MPC sequence length—if the MPC sequence is only 1 or 2 bars, passes 3–4 will never be reached until the user lengthens the sequence on the MPC.
-  - **UX surprise:** editing a clip in MPC's native Grid/Piano Roll shows the unrolled 64-step clip, and editing a single pass breaks the condition abstraction back to a flat clip.
+- **Effort:** Medium (~3–4 days, ~400–600 LOC across `mpc_adapter.c`, `state` overlay, and host tests; no bridge changes required).
+- **Risk:** Medium.
+  - **512-note client-side `REPLACE` split (already solved in client):** `exec_write_op()` in `src/mpc_ext_client.c` already splits writes `> 512` notes into chunk 0 (`del_t0..del_t1` + first 512 notes) followed by append-only chunks (`0..0` + remaining notes), respecting `mpc-clip-bridge`'s `CB_MAX_BATCH_NOTES = 512` with zero bridge changes. Dense 4-voice unrolled clips exceeding 512 notes succeed cleanly, at the minor cost of taking two MPC Undo steps instead of one.
+  - **Track vs. sequence length:** unrolling a 32-step track ×4 requires a 128-step (8-bar) track loop. `SET_LEN` sets the track loop length, not the MPC sequence length—passes beyond the MPC sequence length are only heard once the user lengthens the sequence on the MPC.
+  - **UX surprise:** editing a clip in MPC's native Grid/Piano Roll shows the unrolled clip, and editing a single pass breaks the condition abstraction back to a flat clip.
 
 ---
 
-## 2. 128-Step Patterns (8-Bar Loops)
+## 2. 128-Step Patterns (8-Bar Loops) — Implemented
 
 ### Scope & Affected Areas
 
@@ -111,3 +121,21 @@ Compile a conditioned track of base length `L` steps and effective repeat count 
 - **Risk:** Low-Medium if done cleanly.
   - Main pitfalls: (1) forgetting to move the 3 big stack locals off the audio/pthread stacks, (2) overflowing `TB_STATE_CAP` / `vst2-loop.patch` `chunk[65536]` on full 8-pattern saves, (3) normalized VST param range shift on `length`/`eu_pulses` for old MPC automation, and (4) `REPLACE` clips >512 notes hitting `CB_MAX_BATCH_NOTES`.
   - Doing **128-step patterns first** makes **native unrolling (§1)** much more useful (a 32-step loop can unroll ×4 into 128 steps instead of capping at ×2).
+
+---
+
+## 3. Persisted Native Pattern Bank (`|NB1:`) — Implemented
+
+### Format & Backward Compatibility
+- Stored inside TrackBoy's existing VST2 state chunk (`get_param("state")` / `set_param("state")`); no sidecar files.
+- Appended as an optional versioned suffix **`|NB1:<base64>`** before `|MODE=MIDI`:
+  - Old saves without `|NB1:` load unchanged.
+  - Single-pattern native saves (when `native_slots[1..7]` are uninitialized and `active_slot == 0`) omit `|NB1:` and remain **byte-identical**.
+- **Sparse binary payload (CRC32-protected):**
+  - Header: `NB\x01`, `active_slot | (compact_meta ? 0x80 : 0)`, `slot_mask`.
+  - When `compact_meta` is set (MIDI engine step arrays/destinations/velocity overrides are blank), TrackBoy emits a compact single-slot base (`TB3:` or `TBF:`) instead of an empty 62 KB 8-slot MIDI bank, and stores the 68-byte active slot / swing / global key / per-slot scale+root metadata inside `NB1` — keeping dense 8-slot native projects around ~15–25 KB (well inside both the legacy 64 KB budget and the current 160 KB `TB_STATE_CAP`).
+  - Per initialized slot: `lane_count`, and per editable (non-`view_only`) lane: `mpc_col`, `length`, `note_count`, and sparse notes (`3` bytes for standard `len=240, prob=100, tick_off=0`; `5–7` bytes with `len_ticks`, optional `prob`, optional `tick_off`). Step index uses 7 bits (`0..127`), natively supporting 128-step patterns.
+
+### Reload Lifecycle & Track Keying
+- **Zero bridge writes on load:** `set_param("state")` restores `native_slots[0..7]` in RAM without calling `native_push_slot()`. If the bridge has not connected yet, `native_bank_restored = 1` tells the first `sync_mpc_ext()` to bind the live project's `epoch`/`project_name` and preserve the restored slots instead of clearing them.
+- **Keyed by `mpc_col`:** when the user switches pattern, `native_push_slot()` matches saved lanes to live MPC tracks by `mpc_col` (skipping `view_only` lanes), preserving independent per-slot lengths and notes across track renames/additions.
