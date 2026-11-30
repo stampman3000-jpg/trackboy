@@ -102,6 +102,9 @@ typedef struct {
     int native_bank_valid;
     uint32_t native_bank_epoch;
     char native_bank_project[48];
+    int native_switch_guard;
+    int native_skip_capture;
+    uint32_t native_switch_rev;
     TbViewStore view_store;
     TbProjectView view;
     int view_loaded;
@@ -555,6 +558,31 @@ static void native_capture_slot(Adapter *s, int slot) {
     }
 }
 
+static void native_mark_edited(Adapter *s) {
+    s->native_switch_guard = 0;
+    s->native_skip_capture = 0;
+    native_capture_slot(s, s->engine.active_slot);
+}
+
+static int native_lanes_differ(const TbMpcExtSnap *a, const TbMpcExtSnap *b) {
+    if (a->lane_count != b->lane_count) return 1;
+    for (uint32_t i = 0; i < a->lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
+        const TbMpcLane *la = &a->lane[i], *lb = &b->lane[i];
+        if (la->valid != lb->valid || la->mpc_col != lb->mpc_col || la->length != lb->length) return 1;
+        for (int st = 0; st < TB_MPC_EXT_MAX_STEPS; ++st) {
+            const TbMpcCell *ca = &la->step[st], *cb = &lb->step[st];
+            if (ca->count != cb->count || ca->overflow != cb->overflow) return 1;
+            for (unsigned v = 0; v < ca->count; ++v) {
+                const TbMpcVoice *va = &ca->voice[v], *vb = &cb->voice[v];
+                if (va->note != vb->note || va->velocity != vb->velocity || va->gate != vb->gate ||
+                    va->prob != vb->prob || va->timing != vb->timing || va->timing_set != vb->timing_set)
+                    return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void update_bridge_banner(Adapter *s) {
     int missing = 0;
     if (!s->mpc_snap.connected && !tb_mpc_ext_active(&s->mpc_ext)) {
@@ -603,15 +631,30 @@ static int sync_mpc_ext(Adapter *s) {
             int context_reset = (!s->mpc_snap.connected ||
                                  fresh.epoch != s->mpc_last_epoch ||
                                  fresh.row != s->mpc_last_row);
+            int skip_capture = s->native_skip_capture;
             if (project_changed) {
                 if (s->view_loaded) native_persist_view(s);
                 memset(s->native_slots, 0, sizeof s->native_slots);
                 s->native_bank_valid = 1;
                 s->native_bank_epoch = fresh.epoch;
                 snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh.project_name);
+                s->native_switch_guard = 0;
+                s->native_skip_capture = 0;
+                skip_capture = 0;
                 s->cursor_mpc_col = -1;
                 s->native_sel_col = 0;
                 s->clipboard_notice_frames = 0;
+            } else if (s->native_switch_guard == 1) {
+                s->native_switch_rev = fresh.rev;
+                s->native_switch_guard = 2;
+            } else if (s->native_switch_guard == 2 && fresh.rev != s->native_switch_rev) {
+                s->native_switch_rev = fresh.rev;
+                if (native_lanes_differ(&s->mpc_snap, &fresh)) {
+                    s->native_skip_capture = 1;
+                    skip_capture = 1;
+                    s->clipboard_notice = 10;
+                    s->clipboard_notice_frames = 88200;
+                }
             }
             if (project_changed || !s->view_loaded) {
                 char key[TB_VIEW_KEY_CAP];
@@ -633,9 +676,12 @@ static int sync_mpc_ext(Adapter *s) {
                 TbAdapterCtx ctx = adapter_ctx(s);
                 s->ext_ui_hooks->on_native_sync(s->ext_ui, &ctx, context_reset);
             }
-            native_capture_slot(s, s->engine.active_slot);
+            if (!skip_capture) native_capture_slot(s, s->engine.active_slot);
             s->changed |= CHANGED_ALL;
         }
+    } else if (s->native_switch_guard == 1 && s->mpc_snap.connected) {
+        s->native_switch_rev = s->mpc_snap.rev;
+        s->native_switch_guard = 2;
     }
     update_bridge_banner(s);
     return s->mpc_snap.connected != 0;
@@ -755,7 +801,7 @@ static void native_commit_cell(Adapter *s, TbMpcLane *ml, int step, const TbMpcC
             TbAdapterCtx ctx = adapter_ctx(s);
             s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, step, 0);
         }
-        native_capture_slot(s, s->engine.active_slot);
+        native_mark_edited(s);
     }
 }
 
@@ -782,7 +828,7 @@ static void native_stack_voice(Adapter *s, TbMpcLane *ml, int step, const TbMpcV
         TbAdapterCtx ctx = adapter_ctx(s);
         s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, step, 0);
     }
-    native_capture_slot(s, s->engine.active_slot);
+    native_mark_edited(s);
 }
 
 static uint32_t native_lane_to_raw(const TbMpcLane *ml, TbMpcRawNote *out, uint32_t cap) {
@@ -824,7 +870,7 @@ static void native_commit_lane_ex(Adapter *s, int ti, const TbMpcLane *next_lane
         TbAdapterCtx ctx = adapter_ctx(s);
         s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, 0, 1);
     }
-    native_capture_slot(s, s->engine.active_slot);
+    native_mark_edited(s);
 }
 
 static void native_commit_lane(Adapter *s, int ti, const TbMpcLane *next_lane, int sync_length) {
@@ -881,7 +927,7 @@ static int native_commit_selection(Adapter *s, int ti, const TbMpcLane *next, ui
         TbAdapterCtx ctx = adapter_ctx(s);
         s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, 0, 1);
     }
-    native_capture_slot(s, s->engine.active_slot);
+    native_mark_edited(s);
     return 1;
 }
 
@@ -1080,6 +1126,8 @@ static void native_push_slot(Adapter *s, int slot) {
         s->ext_ui_hooks->on_native_sync(s->ext_ui, &ctx, 1);
     }
     native_capture_slot(s, slot);
+    s->native_switch_guard = 1;
+    s->native_skip_capture = 0;
     s->changed |= CHANGED_ALL;
 }
 
@@ -1088,7 +1136,8 @@ static void switch_native_pattern_cb(void *adapter, int slot) {
     slot = limit(slot, 0, TB_PATTERNS - 1);
     if (s->engine.active_slot == slot) return;
     int old_slot = s->engine.active_slot;
-    if (s->mpc_snap.connected) native_capture_slot(s, old_slot);
+    if (s->mpc_snap.connected && !s->native_skip_capture) native_capture_slot(s, old_slot);
+    s->native_skip_capture = 0;
     adapter_reset_selection(s);
     audition_off(s);
     tb_select_pattern(&s->engine, slot);
@@ -2044,7 +2093,7 @@ static void set_param(void *inst, const char *key, const char *val) {
                     TbAdapterCtx ctx = adapter_ctx(s);
                     s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, 0, 1);
                 }
-                native_capture_slot(s, s->engine.active_slot);
+                native_mark_edited(s);
                 s->changed |= CHANGED_ALL;
             }
         } else {
@@ -2157,6 +2206,12 @@ static void set_param(void *inst, const char *key, const char *val) {
             step->roll_length = step->roll_end_velocity = 0; s->changed |= CHANGED_ALL;
         }
     } else if ((!strcmp(key, "undo") || !strcmp(key, "redo")) && v) {
+        if (s->mpc_snap.connected) {
+            s->clipboard_notice = 11;
+            s->clipboard_notice_frames = 88200;
+            s->changed |= CHANGED_ALL;
+            return;
+        }
         int track = p->selected_track;
         adapter_clear_range(s);
         int changed = !strcmp(key, "undo") ? tb_undo(e) : tb_redo(e);
@@ -2260,7 +2315,7 @@ static void set_param(void *inst, const char *key, const char *val) {
                     TbAdapterCtx ctx = adapter_ctx(s);
                     s->ext_ui_hooks->on_native_edit(s->ext_ui, &ctx, ti, 0, 1);
                 }
-                native_capture_slot(s, s->engine.active_slot);
+                native_mark_edited(s);
             }
             return;
         }
@@ -2698,6 +2753,8 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             if (s->clipboard_notice == 7) return snprintf(buf, n, "COPY A PATTERN FIRST");
             if (s->clipboard_notice == 8) return snprintf(buf, n, "EUCLID: %d FULL SKIPPED", s->eu_skips);
             if (s->clipboard_notice == 9) return snprintf(buf, n, "NATIVE EDIT UNSAFE - CHECK CLIP");
+            if (s->clipboard_notice == 10) return snprintf(buf, n, "MPC UNDO/EXT - SLOT KEPT");
+            if (s->clipboard_notice == 11) return snprintf(buf, n, "USE MPC UNDO IN NATIVE MODE");
         }
         if (s->mpc_snap.connected) {
             int sel_li = native_selected_lane_idx(s);

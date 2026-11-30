@@ -1704,12 +1704,11 @@ int main(void) {
         }
         CHECK(nm_rev(&nm) == rev);
         fx->setParameter(fx, param("undo"), 1);
-        display(fx, "selected", text); CHECK(!strcmp(text, "Drums  ROW 04"));
+        display(fx, "port_status", text); CHECK(!strcmp(text, "USE MPC UNDO IN NATIVE MODE"));
         {
             static const char *cells[] = {"cell_1", "cell_9", "cell_17", "cell_25"};
             for (int i = 0; i < 4; ++i) {
                 fx->setParameter(fx, param(cells[i]), 1);
-                display(fx, "period", text); CHECK(!strcmp(text, "ALL"));
                 display(fx, "roll_length", text); CHECK(!strcmp(text, "2 steps"));
             }
         }
@@ -1982,6 +1981,94 @@ int main(void) {
         display(fx, "cell_1", text); CHECK(strstr(text, "C2") != NULL);
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, -1, 0));
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
+    /* P1 (c): External clip revert (e.g. MPC Undo) right after a switch must not overwrite the new slot,
+     * and TrackBoy's own UNDO/REDO in native mode is a no-op with an explicit notice. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.epoch = 3; nm.rev = 1; nm.len_ticks = 3840;
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 }; /* P1: C1 */
+        nm.count = 1;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p1c_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+        /* Populate P3 with G3 (67) */
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        input(fx, 0x90, 67, 100);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        for (int tries = 0; tries < 25; ++tries) {
+            process(fx);
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+
+        /* Switch P3 -> P1 and let the post-switch readback settle. */
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 36, 1));
+        for (int tries = 0; tries < 25; ++tries) {
+            process(fx);
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
+
+        /* Simulate MPC Undo reverting Row 0 back to P3's G3 (67) with no TrackBoy write. */
+        pthread_mutex_lock(&nm.mu);
+        nm.notes[0] = (MockMpcNote){ 0, 240, 67, 100, 100 };
+        nm.count = 1;
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+
+        for (int tries = 0; tries < 60; ++tries) {
+            process(fx);
+            display(fx, "cell_1", text);
+            if (strstr(text, "G3")) break;
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "cell_1", text); CHECK(strstr(text, "G3") != NULL);
+        display(fx, "port_status", text); CHECK(!strcmp(text, "MPC UNDO/EXT - SLOT KEPT"));
+
+        /* Switch away (P1 -> P3) and back (P3 -> P1): P1's C1 must still be intact! */
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 36, 1));
+        display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
+
+        /* TrackBoy's own UNDO/REDO in native mode is a no-op with an explicit notice. */
+        uint32_t rev_before = nm_rev(&nm);
+        fx->setParameter(fx, param("undo"), 1);
+        display(fx, "port_status", text); CHECK(!strcmp(text, "USE MPC UNDO IN NATIVE MODE"));
+        CHECK(nm_rev(&nm) == rev_before && nm_has_note(&nm, 0, 36));
+
+        /* Normal TrackBoy edit on P1 clears the guard and captures into P1 as usual. */
+        input(fx, 0x90, 38, 100);
+        CHECK(nm_wait_note(&nm, 0, 38, 1));
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 38, 1));
 
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
