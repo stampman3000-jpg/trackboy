@@ -1888,6 +1888,107 @@ int main(void) {
         pthread_mutex_destroy(&nm.mu);
     }
 
+    /* P1 (b): Same-epoch bridge disconnect/reconnect must not wipe the native pattern bank. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.epoch = 7; nm.rev = 1; nm.len_ticks = 3840;
+        snprintf(nm.project_name, sizeof nm.project_name, "MySet");
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };   /* step 0: C1 */
+        nm.notes[1] = (MockMpcNote){ 960, 240, 38, 100, 100 }; /* step 4: D1 */
+        nm.count = 2;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p1b_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+        /* Populate P2 and P3 */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        input(fx, 0x90, 67, 100);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        input(fx, 0x90, 64, 100);
+        CHECK(nm_wait_note(&nm, 0, 64, 1));
+        wait_display(fx, "port_status", "Drums [DRM] [P3]");
+
+        /* A single dropped poll must be debounced without flickering offline. */
+        pthread_mutex_lock(&nm.mu); nm.drop_hellos = 1; pthread_mutex_unlock(&nm.mu);
+        for (int tries = 0; tries < 20; ++tries) {
+            process(fx);
+            display(fx, "port_status", text);
+            CHECK(!strcmp(text, "Drums [DRM] [P3]"));
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+
+        /* Simulate a full bridge hiccup (offline -> disconnect -> reconnect at same epoch). */
+        pthread_mutex_lock(&nm.mu); nm.offline = 1; pthread_mutex_unlock(&nm.mu);
+        for (int tries = 0; tries < 80; ++tries) {
+            process(fx);
+            display(fx, "port_status", text);
+            if (!strcmp(text, "bridge not found - MIDI mode")) break;
+            struct timespec ts = { 0, 25000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "port_status", text); CHECK(!strcmp(text, "bridge not found - MIDI mode"));
+
+        pthread_mutex_lock(&nm.mu); nm.offline = 0; pthread_mutex_unlock(&nm.mu);
+        for (int tries = 0; tries < 100; ++tries) {
+            process(fx);
+            display(fx, "port_status", text);
+            if (!strcmp(text, "Drums [DRM] [P3]")) break;
+            struct timespec ts = { 0, 25000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "port_status", text); CHECK(!strcmp(text, "Drums [DRM] [P3]"));
+
+        /* Switch P3 -> P1: P1's notes must be re-pushed, NOT cleared! */
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
+        display(fx, "cell_1", text); CHECK(strstr(text, "C1") != NULL);
+
+        /* P2 must also survive the hiccup. */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+
+        /* A real project change (epoch bump) MUST still reset the bank. */
+        pthread_mutex_lock(&nm.mu);
+        nm.epoch = 8;
+        snprintf(nm.project_name, sizeof nm.project_name, "OtherSet");
+        nm.notes[0] = (MockMpcNote){ 0, 240, 48, 100, 100 };
+        nm.count = 1;
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        for (int tries = 0; tries < 80; ++tries) {
+            process(fx);
+            display(fx, "cell_1", text);
+            if (strstr(text, "C2")) break;
+            struct timespec ts = { 0, 25000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "cell_1", text); CHECK(strstr(text, "C2") != NULL);
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
     dlclose(fake);
     puts("VST host and fake ALSA integration passed");
     return 0;

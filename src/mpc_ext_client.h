@@ -32,6 +32,7 @@ typedef enum {
 
 typedef struct TbMpcWriteOp {
     TbMpcOpKind  kind;
+    uint32_t     seq;
     uint32_t     col;
     uint32_t     row;
     uint32_t     if_epoch;
@@ -111,6 +112,8 @@ typedef struct TbMpcExt {
     atomic_int      active;      /* 1 when connected + ready */
     atomic_uint     generation;     /* increments only when snapshot content changes */
     atomic_uint     pending_writes; /* queued + in-flight writes awaiting readback */
+    atomic_uint     write_seq;      /* monotonic counter incremented on each queued/coalesced write */
+    atomic_uint     snap_write_seq; /* highest write_seq reflected in snap after a successful poll */
     atomic_uint     target_row;     /* 0 = Main/Seq (live row), 1..7 = Clip Matrix */
     int             threaded;
     int             fd;
@@ -147,6 +150,7 @@ int tb_mpc_ext_queue_replace_region(TbMpcExt *c, uint32_t col, uint32_t row, uin
 int      tb_mpc_ext_active(const TbMpcExt *c);
 unsigned tb_mpc_ext_generation(const TbMpcExt *c);
 unsigned tb_mpc_ext_pending_writes(const TbMpcExt *c);
+int      tb_mpc_ext_writes_synced(const TbMpcExt *c);
 
 /* Non-blocking snapshot copy for UI rendering (uses trylock, never blocks).
  * Returns 1 if snapshot copied and connected, 0 otherwise. */

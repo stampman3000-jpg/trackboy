@@ -599,7 +599,7 @@ static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op) {
     return strncmp(resp, "OK", 2) == 0;
 }
 
-static int drain_write_queue(TbMpcExt *c) {
+static int drain_write_queue(TbMpcExt *c, uint32_t *drained_seq) {
     int executed = 0;
     for (;;) {
         TbMpcWriteOp op;
@@ -616,6 +616,7 @@ static int drain_write_queue(TbMpcExt *c) {
         if (!have) break;
         (void)exec_write_op(c, &op);
         free(op.batch);
+        if (drained_seq) *drained_seq = op.seq;
         executed++;
     }
     return executed;
@@ -644,40 +645,55 @@ static void *poll_thread(void *arg) {
     TbMpcExtSnap next;
     PollCache cache;
     memset(&cache, 0, sizeof cache);
+    uint32_t drained_seq = 0;
+    int fail_streak = 0;
 
     while (atomic_load_explicit(&c->running, memory_order_relaxed)) {
-        int drained = drain_write_queue(c);
-        if (drained > 0) {
+        int drained = drain_write_queue(c, &drained_seq);
+        uint32_t synced = atomic_load_explicit(&c->snap_write_seq, memory_order_relaxed);
+        if (drained > 0 || drained_seq != synced) {
             cache.valid = 0; /* force immediate readback after any queued edit */
         }
 
         int res = poll_once(c, &cache, &next);
+        int retry_fast = 0;
         if (res == 0) {
             cache.valid = 0;
-            memset(&next, 0, sizeof next);
-            pthread_mutex_lock(&c->lock);
-            int changed = c->snap.connected != 0;
-            if (changed) c->snap = next;
-            pthread_mutex_unlock(&c->lock);
-            atomic_store_explicit(&c->active, 0, memory_order_release);
-            if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
+            fail_streak++;
+            int was_active = atomic_load_explicit(&c->active, memory_order_relaxed) != 0;
+            if (!was_active || fail_streak >= 3) {
+                memset(&next, 0, sizeof next);
+                pthread_mutex_lock(&c->lock);
+                int changed = c->snap.connected != 0;
+                if (changed) c->snap = next;
+                pthread_mutex_unlock(&c->lock);
+                atomic_store_explicit(&c->active, 0, memory_order_release);
+                if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
+            } else {
+                retry_fast = 1;
+            }
         } else if (res == 1) {
+            fail_streak = 0;
             pthread_mutex_lock(&c->lock);
             int changed = memcmp(&c->snap, &next, sizeof next) != 0;
             if (changed) c->snap = next;
             pthread_mutex_unlock(&c->lock);
             atomic_store_explicit(&c->active, 1, memory_order_release);
             if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
+            atomic_store_explicit(&c->snap_write_seq, drained_seq, memory_order_release);
         } else {
+            fail_streak = 0;
             atomic_store_explicit(&c->active, 1, memory_order_release);
+            atomic_store_explicit(&c->snap_write_seq, drained_seq, memory_order_release);
         }
         if (drained > 0) {
             atomic_fetch_sub_explicit(&c->pending_writes, (unsigned)drained, memory_order_release);
         }
 
-        /* ~5 Hz (200 ms) when connected, 1 Hz (1000 ms) backoff when bridge absent;
-         * wakes immediately on queued edits, row switches, or shutdown. */
-        wait_next_tick(c, res > 0 ? 200 : 1000, res > 0, cache.valid ? cache.row : 0u);
+        /* ~5 Hz (200 ms) when connected, 100 ms during disconnect debounce,
+         * 1 Hz (1000 ms) backoff when bridge absent; wakes immediately on edits/row switches. */
+        int sleep_ms = res > 0 ? 200 : retry_fast ? 100 : 1000;
+        wait_next_tick(c, sleep_ms, res > 0, cache.valid ? cache.row : 0u);
     }
     close_sock(c);
     return NULL;
@@ -693,6 +709,8 @@ void tb_mpc_ext_init(TbMpcExt *c) {
     atomic_store_explicit(&c->active, 0, memory_order_relaxed);
     atomic_store_explicit(&c->generation, 0u, memory_order_relaxed);
     atomic_store_explicit(&c->pending_writes, 0u, memory_order_relaxed);
+    atomic_store_explicit(&c->write_seq, 0u, memory_order_relaxed);
+    atomic_store_explicit(&c->snap_write_seq, 0u, memory_order_relaxed);
 
     const char *path = TB_MPC_EXT_SOCK_DEFAULT;
 #ifdef TB_TEST
@@ -757,6 +775,7 @@ int tb_mpc_ext_queue_replace(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t i
         TbMpcWriteOp *op = &c->q[tail];
         memset(op, 0, sizeof *op);
         op->kind = TB_MPC_OP_REPLACE;
+        op->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
         op->col = col;
         op->row = row;
         op->if_epoch = if_epoch;
@@ -784,6 +803,7 @@ int tb_mpc_ext_queue_clear(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_
         TbMpcWriteOp *op = &c->q[tail];
         memset(op, 0, sizeof *op);
         op->kind = TB_MPC_OP_CLEAR;
+        op->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
         op->col = col;
         op->row = row;
         op->if_epoch = if_epoch;
@@ -806,6 +826,7 @@ int tb_mpc_ext_queue_set_len(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t i
         TbMpcWriteOp *op = &c->q[tail];
         memset(op, 0, sizeof *op);
         op->kind = TB_MPC_OP_SET_LEN;
+        op->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
         op->col = col;
         op->row = row;
         op->if_epoch = if_epoch;
@@ -840,6 +861,7 @@ static int queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t 
         TbMpcWriteOp *prev = &c->q[idx];
         if (prev->kind == TB_MPC_OP_REPLACE_CLIP && prev->col == col && prev->row == row) {
             free(prev->batch);
+            prev->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
             prev->if_epoch = if_epoch;
             prev->del_t0 = del_t0;
             prev->del_t1 = del_t1;
@@ -855,6 +877,7 @@ static int queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t 
         TbMpcWriteOp *op = &c->q[tail];
         memset(op, 0, sizeof *op);
         op->kind = region ? TB_MPC_OP_REPLACE_REGION : TB_MPC_OP_REPLACE_CLIP;
+        op->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
         op->col = col;
         op->row = row;
         op->if_epoch = if_epoch;
@@ -895,6 +918,12 @@ unsigned tb_mpc_ext_generation(const TbMpcExt *c) {
 
 unsigned tb_mpc_ext_pending_writes(const TbMpcExt *c) {
     return atomic_load_explicit(&c->pending_writes, memory_order_acquire);
+}
+
+int tb_mpc_ext_writes_synced(const TbMpcExt *c) {
+    uint32_t s = atomic_load_explicit(&c->snap_write_seq, memory_order_acquire);
+    uint32_t w = atomic_load_explicit(&c->write_seq, memory_order_acquire);
+    return s == w;
 }
 
 int tb_mpc_ext_snapshot(TbMpcExt *c, TbMpcExtSnap *out) {

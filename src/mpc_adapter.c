@@ -99,7 +99,9 @@ typedef struct {
     int native_copied_range_count;
     uint64_t native_copied_mask, copied_mask;
     int native_have_step;
+    int native_bank_valid;
     uint32_t native_bank_epoch;
+    char native_bank_project[48];
     TbViewStore view_store;
     TbProjectView view;
     int view_loaded;
@@ -573,7 +575,6 @@ static int sync_mpc_ext(Adapter *s) {
         if (s->mpc_snap.connected) {
             native_persist_view(s);
             memset(&s->mpc_snap, 0, sizeof s->mpc_snap);
-            s->native_bank_epoch = 0;
             s->view_loaded = 0;
             s->visible_count = 0;
             s->native_sel_col = 0;
@@ -588,7 +589,7 @@ static int sync_mpc_ext(Adapter *s) {
         update_bridge_banner(s);
         return 0;
     }
-    if (tb_mpc_ext_pending_writes(&s->mpc_ext) > 0) {
+    if (tb_mpc_ext_pending_writes(&s->mpc_ext) > 0 || !tb_mpc_ext_writes_synced(&s->mpc_ext)) {
         update_bridge_banner(s);
         return s->mpc_snap.connected != 0;
     }
@@ -596,19 +597,23 @@ static int sync_mpc_ext(Adapter *s) {
     if (gen != s->mpc_snap_gen || !s->mpc_snap.connected) {
         TbMpcExtSnap fresh;
         if (tb_mpc_ext_snapshot(&s->mpc_ext, &fresh)) {
-            int project_changed = (!s->mpc_snap.connected ||
+            int project_changed = (!s->native_bank_valid ||
                                    fresh.epoch != s->native_bank_epoch ||
-                                   strcmp(fresh.project_name, s->mpc_snap.project_name) != 0);
+                                   strcmp(fresh.project_name, s->native_bank_project) != 0);
             int context_reset = (!s->mpc_snap.connected ||
                                  fresh.epoch != s->mpc_last_epoch ||
                                  fresh.row != s->mpc_last_row);
             if (project_changed) {
                 if (s->view_loaded) native_persist_view(s);
                 memset(s->native_slots, 0, sizeof s->native_slots);
+                s->native_bank_valid = 1;
                 s->native_bank_epoch = fresh.epoch;
+                snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh.project_name);
                 s->cursor_mpc_col = -1;
                 s->native_sel_col = 0;
                 s->clipboard_notice_frames = 0;
+            }
+            if (project_changed || !s->view_loaded) {
                 char key[TB_VIEW_KEY_CAP];
                 tb_view_make_key(fresh.project_name, fresh.epoch, key, sizeof key);
                 int restored = tb_view_store_get(&s->view_store, key, &s->view);
