@@ -133,6 +133,7 @@ params += [
     {"key": "bridge_missing", "name": "Bridge Missing", "options": ["Off", "On"], "default": "Off"},
     {"key": "eu_layer", "name": "Euclid Mode", "options": ["Over", "Layer"], "default": "Over"},
     {"key": "select_mode", "name": "SELECT", "options": ["Off", "On"], "default": "Off"},
+    {"key": "bridge_mode", "name": "Mode", "options": ["Native", "MIDI"], "default": "Native"},
 ]
 locked = (HERE / "params.lock").read_text().splitlines()
 if [p["key"] for p in params][:len(locked)] != locked:
@@ -224,7 +225,7 @@ def grid_popups():
     popup_switches("Tools", (
         (621, 478, 68, "Scale scope", "key_scope"), (809, 478, 64, "Scale notes", "input_scale"),
         (1001, 478, 64, "Follow", "follow"),
-        (621, 558, 68, "Euclid mode", "eu_layer"),
+        (621, 558, 68, "Euclid mode", "eu_layer"), (809, 558, 68, "Mode", "bridge_mode"),
     ))
     popup_buttons("Tools", 478, ((1159, 150, "GENERATE", "eu_generate"),))
     popup_buttons("Tools", 641, (

@@ -2076,6 +2076,132 @@ int main(void) {
         pthread_mutex_destroy(&nm.mu);
     }
 
+    /* P2 (1): NATIVE/MIDI mode switch, state persistence (|MODE=MIDI only in MIDI mode),
+     * zero bridge writes in MIDI mode, and no bank wipe or blind push on Native->MIDI->Native. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.epoch = 9; nm.rev = 1; nm.len_ticks = 3840;
+        snprintf(nm.project_name, sizeof nm.project_name, "ModeTest");
+        nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 }; /* P1: C1 */
+        nm.count = 1;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p2_mode_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        CHECK(fx->getParameter(fx, param("bridge_mode")) < 0.5f);
+
+        /* Populate P2 with G3 (67), then return to P1 (C1). */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, -1, 0));
+        input(fx, 0x90, 67, 100);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 36, 1));
+        for (int tries = 0; tries < 20; ++tries) {
+            process(fx);
+            struct timespec ts = { 0, 15000000L };
+            nanosleep(&ts, NULL);
+        }
+
+        /* Native state save must NOT contain |MODE=MIDI (byte-identical to before). */
+        void *chunk = NULL;
+        intptr_t native_len = fx->dispatcher(fx, 23, 0, 0, &chunk, 0);
+        CHECK(native_len > 16);
+        char *native_state = malloc((size_t)native_len + 1); CHECK(native_state);
+        memcpy(native_state, chunk, (size_t)native_len); native_state[native_len] = '\0';
+        CHECK(strstr(native_state, "|MODE=MIDI") == NULL);
+
+        /* Switch to MIDI mode: no bridge_missing banner, shows MIDI MODE, queues zero bridge writes. */
+        uint32_t rev_before = nm_rev(&nm);
+        pthread_mutex_lock(&nm.mu);
+        uint32_t rep_before = nm.replace_calls[1], sl_before = nm.set_len_calls[1];
+        pthread_mutex_unlock(&nm.mu);
+
+        fx->setParameter(fx, param("bridge_mode"), 1.0f);
+        CHECK(fx->getParameter(fx, param("bridge_mode")) > 0.5f);
+        CHECK(fx->getParameter(fx, param("bridge_missing")) < 0.5f);
+        display(fx, "port_status", text); CHECK(!strcmp(text, "MIDI MODE"));
+
+        /* Enter note, set trig condition, switch pattern in MIDI mode -> zero bridge writes, ALSA plays! */
+        input(fx, 0x90, 60, 100);
+        fx->setParameter(fx, param("period"), 0.25f);
+        display(fx, "period", text); CHECK(!strcmp(text, "4 cycles"));
+        int alsa_before = count();
+        time_info.flags = (1 << 1) | (1 << 9) | (1 << 10);
+        time_info.ppqPos = 0;
+        process(fx);
+        CHECK(count() > alsa_before);
+
+        /* Save MIDI state -> must end with |MODE=MIDI. */
+        chunk = NULL;
+        intptr_t midi_len = fx->dispatcher(fx, 23, 0, 0, &chunk, 0);
+        CHECK(midi_len > 16);
+        char *midi_state = malloc((size_t)midi_len + 1); CHECK(midi_state);
+        memcpy(midi_state, chunk, (size_t)midi_len); midi_state[midi_len] = '\0';
+        size_t mslen = strlen(midi_state);
+        CHECK(mslen > 10 && !strcmp(midi_state + mslen - 10, "|MODE=MIDI"));
+
+        /* Switch internal pattern in MIDI mode and verify still zero bridge writes. */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        {
+            struct timespec ts = { 0, 100000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.replace_calls[1] == rep_before && nm.set_len_calls[1] == sl_before && nm.rev == rev_before);
+        pthread_mutex_unlock(&nm.mu);
+
+        /* Switch back to Native mode: stops engine, no blind push, and neither P1 nor P2 wiped! */
+        time_info.flags &= ~(1 << 1);
+        fx->setParameter(fx, param("bridge_mode"), 0.0f);
+        wait_display(fx, "port_status", "Drums [DRM] [P2]");
+        {
+            struct timespec ts = { 0, 100000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.replace_calls[1] == rep_before && nm.set_len_calls[1] == sl_before);
+        pthread_mutex_unlock(&nm.mu);
+        /* Switching P2 -> P1 restores P1 (C1) and P1 -> P2 restores P2 (G3)! */
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 36, 1));
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, 67, 1));
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+
+        /* Fresh instance: loading MIDI state restores MIDI mode even with live bridge! */
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+        CHECK(fx->dispatcher(fx, 24, 0, midi_len, midi_state, 0));
+        CHECK(fx->getParameter(fx, param("bridge_mode")) > 0.5f);
+        CHECK(fx->getParameter(fx, param("bridge_missing")) < 0.5f);
+        display(fx, "port_status", text); CHECK(!strcmp(text, "MIDI MODE"));
+        display(fx, "period", text); CHECK(!strcmp(text, "4 cycles"));
+
+        /* Loading Native state (without token) switches back to Native mode cleanly. */
+        CHECK(fx->dispatcher(fx, 24, 0, native_len, native_state, 0));
+        CHECK(fx->getParameter(fx, param("bridge_mode")) < 0.5f);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+        free(native_state);
+        free(midi_state);
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
     dlclose(fake);
     puts("VST host and fake ALSA integration passed");
     return 0;

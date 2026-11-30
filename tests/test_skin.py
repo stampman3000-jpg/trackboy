@@ -164,7 +164,7 @@ for mode, keys in ((track_mode, ('length', 'division', 'destination', 'channel',
                                  'mute', 'audition', 'copy_track', 'paste_track', 'clear_track')),
                    (tools_mode, ('length', 'scale', 'root', 'swing', 'eu_pulses', 'eu_rotate', 'eu_note',
                                  'eu_velocity', 'key_scope', 'input_scale', 'follow', 'eu_generate',
-                                 'copy_pattern', 'paste_pattern'))):
+                                 'copy_pattern', 'paste_pattern', 'bridge_mode'))):
     for key in keys:
         assert any(mode in c['bounds']['additionalInvalidatingHandles'] and
                    any(m['value'] == f'Parameter {params[key]}' for m in c['handle remapping']['map'])

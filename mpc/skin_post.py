@@ -329,9 +329,11 @@ def _paint_popup(frame, mode, widgets, x0, y0, w, h):
         _draw_card(draw, 12, 104, w - 12, 186, title='Scale', accent='orchid', compact=True)
         _draw_card(draw, 12, 192, w - 12, 286, title='Euclid', accent='teal', compact=True)
         _draw_card(draw, 12, 292, w - 12, 492, title='Tools & Pattern Copy', accent='amber', compact=True)
-        _draw_vfd_glass(draw, 190, 422, w - 24, 452, accent='#e9a94f', scanlines=False)
-        draw.text((204 * SS, 437 * SS), 'Generate replaces the track steps. Undo restores them.',
-                  fill='#cfd4df', font=font(14 * SS), anchor='lm')
+        _draw_vfd_glass(draw, 376, 434, w - 24, 480, accent='#e9a94f', scanlines=False)
+        draw.text((390 * SS, 449 * SS), 'Generate fills track steps.',
+                  fill='#cfd4df', font=font(13 * SS), anchor='lm')
+        draw.text((390 * SS, 467 * SS), 'MIDI mode enables trig cycles.',
+                  fill='#cfd4df', font=font(13 * SS), anchor='lm')
         _draw_card(draw, 12, 502, w - 12, h - 8, fill='#101115')
 
     _paint_fields_2x(draw, widgets, x0, y0, include_selected=(mode == 'Step'))
@@ -839,10 +841,11 @@ seg_labels = {
     'advance_mode': ('HOLD', 'ADVANCE'),
     'key_scope': ('TRACK', 'GLOBAL'),
     'eu_layer': ('OVER', 'LAYER'),
+    'bridge_mode': ('NATIVE', 'MIDI'),
     'velocity_mode': ('REC', 'SCALE', 'FIXED'),
 }
 for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_scope', 'input_scale', 'eu_layer',
-                             'velocity_mode', 'track_page')
+                             'bridge_mode', 'velocity_mode', 'track_page')
               for p in skin.glob(f'sh_seg_{name}_*.png')]:
     if not (image.stem.endswith('_on') or image.stem.endswith('_off')):
         continue
@@ -855,8 +858,8 @@ for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_
     name, idx = match[1], int(match[2])
     labels = seg_labels.get(name, ('OFF', 'ON'))
     label = labels[idx] if idx < len(labels) else ('ON' if idx else 'OFF')
-    accent = ('#5bc8af' if label in ('ON', 'GLOBAL', 'ADVANCE') else
-              '#e9a94f' if label in ('SCALE', 'FIXED') else '#b78ce6')
+    accent = ('#5bc8af' if label in ('ON', 'GLOBAL', 'ADVANCE', 'NATIVE') else
+              '#e9a94f' if label in ('SCALE', 'FIXED', 'MIDI') else '#b78ce6')
     _draw_segment(sw, sh, label, active=active, accent=accent).save(image)
 
 for image in skin.glob('sh_arrow_*.png'):

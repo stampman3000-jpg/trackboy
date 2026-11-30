@@ -104,7 +104,9 @@ typedef struct {
     char native_bank_project[48];
     int native_switch_guard;
     int native_skip_capture;
+    int native_saved_slot;
     uint32_t native_switch_rev;
+    int midi_mode;
     TbViewStore view_store;
     TbProjectView view;
     int view_loaded;
@@ -153,7 +155,7 @@ static const char *CHANGED_KEYS[] = {
     "cycle_1", "cycle_2", "cycle_3", "cycle_4", "timing", "pattern", "destination",
     "scale", "root", "swing", "ui_mode", "popup_step", "popup_track", "advance_mode", "advance_by",
     "eu_pulses", "eu_rotate", "eu_note", "eu_velocity", "roll_length", "roll_end_velocity", "key_scope", "input_scale",
-    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "eu_layer", "select_mode", "row_cursor"
+    "velocity_mode", "velocity_scale", "velocity_fixed", "track_page", "screen_mode", "bridge_missing", "eu_layer", "select_mode", "bridge_mode", "row_cursor"
 };
 enum { CHANGED_COUNT = (int)(sizeof CHANGED_KEYS / sizeof CHANGED_KEYS[0]) };
 #define CHANGED_ALL ((UINT64_C(1) << CHANGED_COUNT) - 1)
@@ -551,6 +553,7 @@ static void native_capture_slot(Adapter *s, int slot) {
     if (!s->mpc_snap.connected || slot < 0 || slot >= TB_PATTERNS) return;
     NativePatternSlot *ns = &s->native_slots[slot];
     ns->initialized = 1;
+    s->native_saved_slot = slot;
     for (int t = 0; t < TB_MPC_EXT_MAX_COLS; ++t) {
         if (!native_get_clean_lane(s, t, &ns->lane[t])) {
             ns->lane[t] = s->mpc_snap.lane[t];
@@ -585,7 +588,7 @@ static int native_lanes_differ(const TbMpcExtSnap *a, const TbMpcExtSnap *b) {
 
 static void update_bridge_banner(Adapter *s) {
     int missing = 0;
-    if (!s->mpc_snap.connected && !tb_mpc_ext_active(&s->mpc_ext)) {
+    if (!s->midi_mode && !s->mpc_snap.connected && !tb_mpc_ext_active(&s->mpc_ext)) {
         uint64_t now = monotonic_ms();
         if (s->created_ms == 0 || now == 0 || now >= s->created_ms + 1500) {
             missing = 1;
@@ -599,7 +602,7 @@ static void update_bridge_banner(Adapter *s) {
 
 static int sync_mpc_ext(Adapter *s) {
     tb_mpc_ext_set_row(&s->mpc_ext, 0u); /* Always mirror live MPC Row 0; P1..P8 bank swaps clips on Row 0 */
-    if (!tb_mpc_ext_active(&s->mpc_ext)) {
+    if (s->midi_mode || !tb_mpc_ext_active(&s->mpc_ext)) {
         if (s->mpc_snap.connected) {
             native_persist_view(s);
             memset(&s->mpc_snap, 0, sizeof s->mpc_snap);
@@ -625,10 +628,11 @@ static int sync_mpc_ext(Adapter *s) {
     if (gen != s->mpc_snap_gen || !s->mpc_snap.connected) {
         TbMpcExtSnap fresh;
         if (tb_mpc_ext_snapshot(&s->mpc_ext, &fresh)) {
+            int was_connected = s->mpc_snap.connected;
             int project_changed = (!s->native_bank_valid ||
                                    fresh.epoch != s->native_bank_epoch ||
                                    strcmp(fresh.project_name, s->native_bank_project) != 0);
-            int context_reset = (!s->mpc_snap.connected ||
+            int context_reset = (!was_connected ||
                                  fresh.epoch != s->mpc_last_epoch ||
                                  fresh.row != s->mpc_last_row);
             int skip_capture = s->native_skip_capture;
@@ -640,10 +644,16 @@ static int sync_mpc_ext(Adapter *s) {
                 snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh.project_name);
                 s->native_switch_guard = 0;
                 s->native_skip_capture = 0;
+                s->native_saved_slot = -1;
                 skip_capture = 0;
                 s->cursor_mpc_col = -1;
                 s->native_sel_col = 0;
                 s->clipboard_notice_frames = 0;
+            } else if (!was_connected && s->native_saved_slot >= 0 &&
+                       s->engine.active_slot != s->native_saved_slot &&
+                       s->native_slots[s->engine.active_slot].initialized) {
+                s->native_skip_capture = 1;
+                skip_capture = 1;
             } else if (s->native_switch_guard == 1) {
                 s->native_switch_rev = fresh.rev;
                 s->native_switch_guard = 2;
@@ -1176,6 +1186,7 @@ static void *create(const char *dir) {
     if (!s) return NULL;
     s->audition_note = s->audition_input_note = -1;
     s->native_chord_track = s->native_chord_step = -1;
+    s->native_saved_slot = -1;
     s->cursor_mpc_col = -1;
     s->created_ms = monotonic_ms();
     for (int i = 0; i < TB_MPC_EXT_MAX_COLS; ++i) s->mpc_play_row[i] = -1;
@@ -1853,6 +1864,22 @@ static void set_param(void *inst, const char *key, const char *val) {
         if (s->ui_mode != v) { s->ui_mode = v; s->changed |= CHANGED_ALL; }
     } else if (!strcmp(key, "select_mode")) {
         if (s->select_mode != (v != 0)) { s->select_mode = v != 0; s->changed |= CHANGED_ALL; }
+    } else if (!strcmp(key, "bridge_mode")) {
+        int next_mode = v != 0;
+        if (s->midi_mode != next_mode) {
+            if (next_mode) {
+                if (s->mpc_snap.connected && !s->native_skip_capture)
+                    native_capture_slot(s, e->active_slot);
+                s->native_saved_slot = e->active_slot;
+                s->midi_mode = 1;
+            } else {
+                tb_stop(e);
+                audition_off(s);
+                s->midi_mode = 0;
+            }
+            (void)sync_mpc_ext(s);
+            s->changed |= CHANGED_ALL;
+        }
     } else if (!strcmp(key, "track_page")) {
         v = limit(v, 0, 1);
         if (s->track_page != v) { s->track_page = v; s->changed |= CHANGED_ALL; }
@@ -2401,19 +2428,36 @@ static void set_param(void *inst, const char *key, const char *val) {
         else { if (p->selected_track < TB_TRACKS - 1) adapter_reset_selection(s); tb_navigate(e, 1, 0); s->changed |= CHANGED_ALL; }
     }
     else if (!strcmp(key, "state")) {
+        int loaded_midi_mode = 0;
+        const char *src = val;
+        char *stripped = NULL;
+        static const char suffix[] = "|MODE=MIDI";
+        size_t vlen = strlen(val), slen = sizeof suffix - 1;
+        if (vlen >= slen && !memcmp(val + vlen - slen, suffix, slen)) {
+            loaded_midi_mode = 1;
+            stripped = malloc(vlen - slen + 1);
+            if (!stripped) return;
+            memcpy(stripped, val, vlen - slen);
+            stripped[vlen - slen] = '\0';
+            src = stripped;
+        }
         uint32_t saved_id = 0;
-        int wrapped = !strncmp(val, "TBP:", 4);
-        if (wrapped && !parse_port_envelope(val, &saved_id)) return;
-        if (tb_load(e, wrapped ? val + 16 : val)) {
+        int wrapped = !strncmp(src, "TBP:", 4);
+        if (wrapped && !parse_port_envelope(src, &saved_id)) { free(stripped); return; }
+        if (tb_load(e, wrapped ? src + 16 : src)) {
+            s->midi_mode = loaded_midi_mode;
+            if (!s->midi_mode) tb_stop(e);
             adapter_reset_selection(s);
             audition_off(s);
             if (wrapped && !assign_port_identity(s, saved_id)) s->port_conflict = 1;
+            (void)sync_mpc_ext(s);
             s->changed |= CHANGED_ALL;
             if (s->ext_ui_hooks && s->ext_ui_hooks->on_load_state) {
                 TbAdapterCtx ctx = adapter_ctx(s);
                 s->ext_ui_hooks->on_load_state(s->ext_ui, &ctx);
             }
         }
+        free(stripped);
     }
 }
 
@@ -2607,6 +2651,7 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
     if (!strcmp(key, "pitch")) return snprintf(buf, n, "%d", step->note >= 0 ? tb_pattern_step_pitch(p, p->selected_track, step) : 60);
     if (!strcmp(key, "ui_mode")) return snprintf(buf, n, "%d", s->ui_mode);
     if (!strcmp(key, "select_mode")) return snprintf(buf, n, "%d", s->select_mode);
+    if (!strcmp(key, "bridge_mode")) return snprintf(buf, n, "%d", s->midi_mode);
     if (!strcmp(key, "track_page")) return snprintf(buf, n, "%d", s->track_page);
     if (!strcmp(key, "screen_mode")) return snprintf(buf, n, "%d", s->ui_mode == 2 ? 2 + s->track_page : s->ui_mode);
     if (!strcmp(key, "bridge_missing")) {
@@ -2781,13 +2826,25 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
         for (int i = 0; i < TB_TRACKS; ++i) if (s->port[i] < 0) return snprintf(buf, n, "MIDI PORT ERROR");
         char name[32]; tb_devices_name(&s->devices, tr->destination, name, sizeof name);
         if (s->port_conflict) return snprintf(buf, n, "TB %08x / ID CHANGED / CH %d", (unsigned)s->port_id, tr->channel + 1);
+        if (s->midi_mode) {
+            if (tr->destination) return snprintf(buf, n, "MIDI MODE: %s / CH %d", name, tr->channel + 1);
+            return snprintf(buf, n, "MIDI MODE");
+        }
         if (tr->destination) return snprintf(buf, n, "NO BRIDGE - MIDI: %s / CH %d", name, tr->channel + 1);
         return snprintf(buf, n, "bridge not found - MIDI mode");
     }
     if (!strcmp(key, "state")) {
         if (n <= 16 || snprintf(buf, (size_t)n, "TBP:%08x:%02x:", (unsigned)s->port_id, port_id_check(s->port_id)) != 16) return 0;
         size_t saved = tb_save(&s->engine, buf + 16, (size_t)n - 16);
-        return saved ? (int)(saved + 16) : 0;
+        if (!saved) return 0;
+        size_t total = saved + 16;
+        if (s->midi_mode) {
+            static const char suffix[] = "|MODE=MIDI";
+            if (total + sizeof suffix > (size_t)n) return 0;
+            memcpy(buf + total, suffix, sizeof suffix);
+            total += sizeof suffix - 1;
+        }
+        return (int)total;
     }
     if (!strcmp(key, "clear") || !strcmp(key, "off") || !strcmp(key, "defaults") ||
         !strcmp(key, "undo") || !strcmp(key, "redo") || !strcmp(key, "copy_step") ||

@@ -2162,5 +2162,14 @@
       "On"
     ],
     "default": "Off"
+  },
+  {
+    "key": "bridge_mode",
+    "name": "Mode",
+    "options": [
+      "Native",
+      "MIDI"
+    ],
+    "default": "Native"
   }
 ]
