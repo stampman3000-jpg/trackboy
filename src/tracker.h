@@ -7,8 +7,9 @@
 
 #define TB_TRACKS 8
 #define TB_PATTERNS 8
-#define TB_STATE_CAP 65536
-#define TB_STEPS 64
+#define TB_STATE_CAP 163840
+#define TB_STEPS 128
+#define TB_ROLL_MAX_STEPS 64
 #define TB_PAGE_ROWS 16
 #define TB_HISTORY 16
 #define TB_REST (-1)

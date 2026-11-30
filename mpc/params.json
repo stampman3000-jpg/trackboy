@@ -845,7 +845,7 @@
     "key": "length",
     "name": "Pattern Length",
     "min": 1,
-    "max": 64,
+    "max": 128,
     "default": 16,
     "display": "int"
   },
@@ -887,7 +887,7 @@
     "key": "page",
     "name": "Rows",
     "min": 0,
-    "max": 3,
+    "max": 7,
     "default": 0,
     "display": "int",
     "dynamic_display": true
@@ -1758,7 +1758,7 @@
     "key": "row_cursor",
     "name": "Cursor Row",
     "min": 0,
-    "max": 63,
+    "max": 127,
     "default": 0,
     "display": "int",
     "dynamic_display": true,
@@ -1785,7 +1785,7 @@
     "key": "eu_pulses",
     "name": "Euclid Pulses",
     "min": 0,
-    "max": 64,
+    "max": 128,
     "default": 4,
     "display": "int"
   },
@@ -1793,7 +1793,7 @@
     "key": "eu_rotate",
     "name": "Euclid Rotate",
     "min": 0,
-    "max": 63,
+    "max": 127,
     "default": 0,
     "display": "int"
   },

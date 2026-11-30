@@ -577,6 +577,65 @@ static void test_pack_view_only_boundaries(void) {
     assert((lane.view_only & TB_MPC_VIEW_ONLY_LEN) != 0);
 }
 
+static void test_replace_chunk_split(void) {
+    MockServer ms;
+    memset(&ms, 0, sizeof ms);
+    atomic_store(&ms.rev, 1u);
+    snprintf(ms.path, sizeof ms.path, "/tmp/tb_mpc_ext_chunk_%d.sock", (int)getpid());
+    unlink(ms.path);
+    ms.listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(ms.listen_fd >= 0);
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof sa.sun_path, "%s", ms.path);
+    assert(bind(ms.listen_fd, (struct sockaddr *)&sa, sizeof sa) == 0);
+    assert(listen(ms.listen_fd, 4) == 0);
+    struct timeval tv = { 0, 50000 };
+    setsockopt(ms.listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
+    pthread_t srv;
+    assert(pthread_create(&srv, NULL, mock_server_main, &ms) == 0);
+    setenv("TB_MPC_EXT_SOCK", ms.path, 1);
+
+    TbMpcExt *c = calloc(1, sizeof *c);
+    assert(c);
+    tb_mpc_ext_init(c);
+    for (int i = 0; i < 60 && !tb_mpc_ext_active(c); ++i) {
+        struct timespec ts = { 0, 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    assert(tb_mpc_ext_active(c));
+
+    /* Queue 700 notes (> TB_MPC_EXT_BATCH_LIMIT = 512): must split into 2 REPLACE RPCs. */
+    TbMpcRawNote *notes = calloc(700, sizeof *notes);
+    assert(notes);
+    for (int i = 0; i < 700; ++i) {
+        notes[i].tick = (int64_t)(i % 128) * 240;
+        notes[i].length = 240;
+        notes[i].note = (uint8_t)(36 + (i / 128));
+        notes[i].vel = 100;
+        notes[i].prob = 100;
+    }
+    assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 7, 0, 128 * 240, notes, 700));
+    free(notes);
+    for (int i = 0; i < 100 && atomic_load(&ms.replace_calls) < 2u; ++i) {
+        struct timespec ts = { 0, 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    assert(atomic_load(&ms.replace_calls) == 2u);
+    assert(atomic_load(&ms.replace_notes) == 700u);
+
+    tb_mpc_ext_close(c);
+    free(c);
+    atomic_store(&ms.stop, 1);
+    shutdown(ms.listen_fd, SHUT_RDWR);
+    close(ms.listen_fd);
+    pthread_join(srv, NULL);
+    unlink(ms.path);
+    unsetenv("TB_MPC_EXT_SOCK");
+}
+
 int main(void) {
     test_pack_chords_and_microtiming();
     test_pack_view_only_boundaries();
@@ -584,6 +643,7 @@ int main(void) {
     test_selection_queue_keeps_edits_separate();
     test_v2_pinned_columns_chords_and_set_len();
     test_dynamic_tracks_add_rename_remove_and_overflow();
+    test_replace_chunk_split();
     puts("MPC ext client mirror tests passed");
     return 0;
 }

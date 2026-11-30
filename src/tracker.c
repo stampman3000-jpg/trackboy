@@ -365,7 +365,7 @@ void tb_set_cycle(TbEngine *e, int cycle, int enabled) {
 void tb_set_roll(TbEngine *e, int length, int rate, int end_velocity) {
     TbPattern *p = &e->pattern;
     TbStep *s = &p->track[p->selected_track].step[p->selected_step];
-    length = clamp(length, 0, TB_STEPS);
+    length = clamp(length, 0, TB_ROLL_MAX_STEPS);
     rate = length ? clamp(rate, 0, TB_RATES - 1) : 0;
     end_velocity = length ? clamp(end_velocity, 0, 127) : 0;
     if (s->roll_length == length && s->rate == rate &&

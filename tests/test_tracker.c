@@ -567,12 +567,21 @@ static void full_state_roundtrip(void) {
             s->hits = 8; s->rate = 6; s->period = 16; s->offset = 16; s->cycles = 0x1f;
         }
     }
-    e.pattern.advance = 16; e.pattern.selected_track = 7; e.pattern.selected_step = 63; e.pattern.page = 3;
+    e.pattern.advance = 16; e.pattern.selected_track = 7; e.pattern.selected_step = 127; e.pattern.page = 7;
     e.pattern.follow = e.pattern.audition = 1;
-    char state[8192]; size_t n = tb_save(&e, state, sizeof state);
-    CHECK(n > 6000 && n < sizeof state && tb_load(&restored, state));
+    char state[20480]; size_t n = tb_save(&e, state, sizeof state);
+    CHECK(n > 6000 && n < sizeof state && !strncmp(state, "TBF:", 4) && tb_load(&restored, state));
     CHECK(!memcmp(&e.pattern, &restored.pattern, sizeof e.pattern));
     CHECK(!tb_save(&e, state, 128));
+    /* 64-step-only patterns continue to emit compact legacy TB4: format. */
+    for (int t = 0; t < TB_TRACKS; ++t) for (int i = 64; i < TB_STEPS; ++i) {
+        memset(&e.pattern.track[t].step[i], 0, sizeof e.pattern.track[t].step[i]);
+        e.pattern.track[t].step[i].note = TB_REST;
+    }
+    e.pattern.selected_step = 63; e.pattern.page = 3;
+    n = tb_save(&e, state, 8192);
+    CHECK(n > 6000 && n < 8192 && !strncmp(state, "TB4:", 4) && tb_load(&restored, state));
+    CHECK(!memcmp(&e.pattern, &restored.pattern, sizeof e.pattern));
     /* Long gate curve: 1..100 = 1..100%, 101..162 = 1.5..32.0 steps (0.5-step clicks). */
     CHECK(tb_gate_code_to_pct(1) == 1 && tb_gate_code_to_pct(100) == 100);
     CHECK(tb_gate_code_to_pct(101) == 150 && tb_gate_code_to_pct(102) == 200);
@@ -669,7 +678,7 @@ static void cursor_navigation(void) {
     CHECK(e.pattern.selected_track == 0 && e.pattern.selected_step == 16 && e.pattern.page == 1 && !e.pattern.follow);
     tb_navigate(&e, -1, 0); CHECK(e.pattern.selected_track == 0);
     tb_navigate(&e, 1, 0); CHECK(e.pattern.selected_track == 1 && e.pattern.selected_step == 16);
-    tb_navigate(&e, 100, 100); CHECK(e.pattern.selected_track == 7 && e.pattern.selected_step == 63 && e.pattern.page == 3);
+    tb_navigate(&e, 100, 200); CHECK(e.pattern.selected_track == 7 && e.pattern.selected_step == TB_STEPS - 1 && e.pattern.page == TB_STEPS / TB_PAGE_ROWS - 1);
 }
 
 static void scales_and_bank_compatibility(void) {
@@ -872,7 +881,7 @@ static void roll_state_compatibility(void) {
     tb_init(e, capture, &l); tb_init(restored, capture, &l);
     note(e, 0, 0, 60, 80, 0);
     const int velocities[] = {0, 1, 31, 32, 63, 64, 95, 96, 127};
-    for (int length = 1; length <= TB_STEPS; ++length) for (size_t v = 0; v < sizeof velocities / sizeof velocities[0]; ++v) {
+    for (int length = 1; length <= TB_ROLL_MAX_STEPS; ++length) for (size_t v = 0; v < sizeof velocities / sizeof velocities[0]; ++v) {
         tb_set_roll(e, length, length % TB_RATES, velocities[v]);
         CHECK(tb_save(e, bank, TB_STATE_CAP) && !strncmp(bank, "TB7:", 4));
         CHECK(tb_load(restored, bank));
@@ -886,13 +895,13 @@ static void roll_state_compatibility(void) {
             TbTrack *tr = &e->pattern.track[t];
             tr->destination = UINT64_C(0x1234000000000000) + slot * TB_TRACKS + t;
             tr->scale = (uint8_t)((slot + t) % TB_SCALES); tr->root = (uint8_t)((slot + t) % 12);
-            for (int i = 0; i < TB_STEPS; ++i) {
+            for (int i = 0; i < 64; ++i) {
                 TbStep *s = &tr->step[i];
                 s->note = (int16_t)((i + t) % 128); s->velocity = (uint8_t)(1 + i % 127);
                 s->gate = (uint8_t)(1 + i % TB_GATE_MAX_CODE); s->rate = (uint8_t)((i + t) % TB_RATES);
                 s->timing = (int8_t)(i % 101 - 50); s->timing_set = 1;
                 s->period = 4; s->offset = 1; s->cycles = (uint8_t)(0x10 | (i % 16));
-                s->roll_length = (uint8_t)(1 + (i + t + slot) % TB_STEPS);
+                s->roll_length = (uint8_t)(1 + (i + t + slot) % TB_ROLL_MAX_STEPS);
                 s->roll_end_velocity = (uint8_t)((i * 7 + t) % 128);
             }
         }
@@ -1066,7 +1075,7 @@ static void anchor_state_packing(void) {
     tb_set_scale(e, 0, 1); tb_set_global_key(e, 1); tb_set_root(e, 0, 4);
     for (int slot = 0; slot < TB_PATTERNS; ++slot) {
         tb_select_pattern(e, slot);
-        for (int t = 0; t < TB_TRACKS; ++t) for (int step = 0; step < TB_STEPS; ++step) {
+        for (int t = 0; t < TB_TRACKS; ++t) for (int step = 0; step < 64; ++step) {
             TbStep *p = &e->pattern.track[t].step[step];
             p->note = (int16_t)((slot + t + step) % 128); p->velocity = (uint8_t)(1 + step % 127);
             p->key_anchor = (uint8_t)((slot + t + step) % 13);
@@ -1078,6 +1087,35 @@ static void anchor_state_packing(void) {
     }
     size_t n = tb_save(e, bank, TB_STATE_CAP);
     CHECK(n > 60000 && n < TB_STATE_CAP && !strncmp(bank, "TBB:", 4));
+    CHECK(tb_load(restored, bank));
+    for (int slot = 0; slot < TB_PATTERNS; ++slot) {
+        TbPattern expected = slot == e->active_slot ? e->pattern : e->slots[slot];
+        expected.advance = e->pattern.advance; expected.follow = e->pattern.follow; expected.audition = e->pattern.audition;
+        expected.swing = e->pattern.swing; expected.global_key = e->pattern.global_key;
+        expected.global_scale = e->pattern.global_scale; expected.global_root = e->pattern.global_root;
+        expected.global_key_initialized = e->pattern.global_key_initialized; expected.global_origin = e->pattern.global_origin;
+        expected.input_scale = e->pattern.input_scale;
+        tb_select_pattern(restored, slot);
+        CHECK(!memcmp(&expected, &restored->pattern, sizeof expected));
+    }
+    /* Full 8-slot 128-step bank (TBF:) round-trip including steps 64..127 and length=128. */
+    for (int slot = 0; slot < TB_PATTERNS; ++slot) {
+        tb_select_pattern(e, slot);
+        for (int t = 0; t < TB_TRACKS; ++t) {
+            e->pattern.track[t].length = (uint8_t)(65 + ((slot * 7 + t * 5) % 64));
+            for (int step = 64; step < TB_STEPS; ++step) {
+                TbStep *p = &e->pattern.track[t].step[step];
+                p->note = (int16_t)((slot + t + step) % 128); p->velocity = (uint8_t)(1 + step % 127);
+                p->key_anchor = (uint8_t)((slot + t + step) % 13);
+                p->roll_length = (uint8_t)(1 + (slot + t + step) % 64);
+                p->roll_end_velocity = (uint8_t)((slot * 11 + step) % 128);
+                p->timing = (int8_t)(step % 101 - 50); p->timing_set = 1;
+                p->period = 4; p->offset = 1; p->cycles = (uint8_t)(0x10 | (step % 16));
+            }
+        }
+    }
+    n = tb_save(e, bank, TB_STATE_CAP);
+    CHECK(n > 100000 && n < TB_STATE_CAP && !strncmp(bank, "TBF:", 4));
     CHECK(tb_load(restored, bank));
     for (int slot = 0; slot < TB_PATTERNS; ++slot) {
         TbPattern expected = slot == e->active_slot ? e->pattern : e->slots[slot];
@@ -1106,10 +1144,10 @@ static void range_clipboard(void) {
     CHECK(tb_undo(e) && !memcmp(&e->pattern, &before, sizeof before));
     CHECK(tb_redo(e) && !memcmp(&e->pattern.track[2].step[10], expected, sizeof expected));
     before = e->pattern; unsigned history = e->undo_count;
-    CHECK(!tb_paste_range(e, 2, 62)); /* never truncate at the end */
+    CHECK(!tb_paste_range(e, 2, TB_STEPS - 2)); /* never truncate at the end */
     CHECK(!memcmp(&e->pattern, &before, sizeof before) && e->undo_count == history);
     CHECK(!tb_copy_range(e, 0, -1, 2) && !tb_copy_range(e, 8, 0, 1));
-    CHECK(tb_copy_range(e, 0, 0, 63) == 64);
+    CHECK(tb_copy_range(e, 0, 0, TB_STEPS - 1) == TB_STEPS);
     CHECK(tb_paste_range(e, 3, 0));
     CHECK(!memcmp(e->pattern.track[0].step, e->pattern.track[3].step, sizeof e->pattern.track[0].step));
     CHECK(!tb_paste_range(e, 3, 1));

@@ -508,11 +508,11 @@ int main(void) {
     process(fx);
     CHECK(count() == 6 && type(5) == 7 && note(5) == 65);
 
-    /* VST chunk carries the 64th row and restores without starting playback. */
+    /* VST chunk carries the 128th row and restores without starting playback. */
     clock_available = 1; time_info.flags &= ~(1 << 1); process(fx);
     fx->setParameter(fx, param("length"), 1);
     fx->setParameter(fx, param("page"), 1);
-    fx->setParameter(fx, param("cell_121"), 1); /* row 64, track 1 */
+    fx->setParameter(fx, param("cell_121"), 1); /* row 128, track 1 */
     input(fx, 0x90, 70, 99);
     display(fx, "cell_121", text); CHECK(strstr(text, "A#3") != NULL);
     fx->setParameter(fx, param("cycle_4"), 0);
@@ -530,7 +530,7 @@ int main(void) {
     CHECK(fx->getParameter(fx, param("cycle_4")) < 0.5f);
     display(fx, "timing", text); CHECK(!strcmp(text, "+25%"));
     fx->setParameter(fx, param("timing"), 0.5f); /* playback assertion below is on-grid */
-    time_info.flags |= 1 << 1; time_info.ppqPos = 15.75;
+    time_info.flags |= 1 << 1; time_info.ppqPos = 31.75;
     process(fx); CHECK(count() == 6);
     time_info.flags &= ~(1 << 1); process(fx);
     time_info.flags |= 1 << 1; process(fx);
@@ -539,7 +539,7 @@ int main(void) {
     fx->setParameter(fx, param("track_select"), 5.0f / 7.0f); /* track 6 */
     fx->setParameter(fx, param("view"), 1);
     display(fx, "widehead_2", text); CHECK(strstr(text, "6:16") != NULL);
-    fx->setParameter(fx, param("page"), 2.0f / 3.0f);
+    fx->setParameter(fx, param("page"), 2.0f / 7.0f);
     fx->setParameter(fx, param("wide_1"), 1); /* track 5, row 33 */
     input(fx, 0x90, 72, 112);
     fx->setParameter(fx, param("gate"), 74.0f / 161.0f);
@@ -598,8 +598,8 @@ int main(void) {
     fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
     fx->setParameter(fx, param("cell_1"), 1); input(fx, 0x90, 74, 100);
     chunk = NULL; len = fx->dispatcher(fx, 23, 0, 0, &chunk, 0);
-    CHECK(len > 60000 && len < 65536 && chunk);
-    char bank[65536]; memcpy(bank, chunk, (size_t)len);
+    CHECK(len > 500 && len < TB_STATE_CAP && chunk && !memcmp((char *)chunk + 16, "TBF:", 4));
+    char bank[TB_STATE_CAP]; memcpy(bank, chunk, (size_t)len);
     fx->setParameter(fx, param("clear"), 1);
     CHECK(fx->dispatcher(fx, 24, 0, len, bank, 0));
     display(fx, "cell_1", text); CHECK(strstr(text, "D4") != NULL);
@@ -788,14 +788,14 @@ int main(void) {
     fx->setParameter(fx, param("length"), 0); /* length 1 */
     display(fx, "cell_11", text); CHECK(!strcmp(text, "  ·  ..."));
     for (int i=0; i<TB_STEPS; ++i) keyboard(fx, TB_REMOTE_DOWN);
-    display(fx, "selected", text); CHECK(!strcmp(text, "T3  ROW 64"));
+    display(fx, "selected", text); CHECK(!strcmp(text, "T3  ROW 128"));
     keyboard(fx, TB_REMOTE_CLOSE_POPUP);
     fx->setParameter(fx, param("popup_track"), 1);
     fx->setParameter(fx, param("head_2"), 1);
     CHECK(fx->getParameter(fx, param("screen_mode")) > .66f);
-    display(fx, "selected", text); CHECK(!strcmp(text, "T2  ROW 64"));
+    display(fx, "selected", text); CHECK(!strcmp(text, "T2  ROW 128"));
     fx->setParameter(fx, param("track_select_next"), 1);
-    display(fx, "selected", text); CHECK(!strcmp(text, "T3  ROW 64"));
+    display(fx, "selected", text); CHECK(!strcmp(text, "T3  ROW 128"));
     fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
     /* Scale constrains the pitch Q-Link only; keyboard entry remains exact. */
@@ -839,7 +839,7 @@ int main(void) {
      * that track, supports undo/redo, and survives a project round trip. */
     fx = VSTPluginMain(master); CHECK(fx);
     fx->setParameter(fx, param("cell_3"), 1); input(fx, 0x90, 67, 100);
-    fx->setParameter(fx, param("eu_pulses"), 5.0f / 64.0f);
+    fx->setParameter(fx, param("eu_pulses"), 5.0f / 128.0f);
     fx->setParameter(fx, param("eu_note"), 63.0f / 127.0f);
     fx->setParameter(fx, param("eu_velocity"), 89.0f / 126.0f);
     display(fx, "eu_note", text); CHECK(!strcmp(text, "D#3"));
@@ -888,13 +888,13 @@ int main(void) {
     fx->setParameter(fx, param("popup_step"), 1);
     for (int i = 0; i < 20; ++i) process(fx);
     CHECK(fx->getParameter(fx, param("ui_mode")) == 0.5f);
-    fx->setParameter(fx, param("page"), 1); /* rows 49-64 */
-    fx->setParameter(fx, param("cell_115"), 1); /* track 3, row 63 */
+    fx->setParameter(fx, param("page"), 1); /* rows 113-128 */
+    fx->setParameter(fx, param("cell_115"), 1); /* track 3, row 127 */
     for (int i = 0; i < 100; ++i) process(fx);
     fx->setParameter(fx, param("row_cursor"), 1);
-    display(fx, "selected", text); CHECK(strstr(text, "T3") && strstr(text, "64"));
+    display(fx, "selected", text); CHECK(strstr(text, "T3") && strstr(text, "128"));
     fx->setParameter(fx, param("row_cursor"), 0.99f);
-    display(fx, "selected", text); CHECK(strstr(text, "T3") && strstr(text, "63"));
+    display(fx, "selected", text); CHECK(strstr(text, "T3") && strstr(text, "127"));
     fx->setParameter(fx, param("advance_by"), 3.0f / 15.0f);
     fx->setParameter(fx, param("advance_mode"), 1);
     display(fx, "advance", text); CHECK(!strcmp(text, "+4 rows"));
@@ -913,13 +913,13 @@ int main(void) {
     fx->setParameter(fx, param("cell_17"), 1); /* track 1, row 3 */
     display(fx, "selected", text); CHECK(strstr(text, "T1") && strstr(text, "03"));
     display(fx, "page", text); CHECK(!strcmp(text, "01-16"));
-    fx->setParameter(fx, param("page"), 1); /* page 4 */
-    fx->setParameter(fx, param("cell_49"), 1); /* row 55 */
+    fx->setParameter(fx, param("page"), 1); /* page 8 (113-128) */
+    fx->setParameter(fx, param("cell_49"), 1); /* row 119 */
     for (int i = 0; i < 100; ++i) process(fx);
     fx->setParameter(fx, param("row_cursor"), 0); /* opposite endpoint on touch */
-    fx->setParameter(fx, param("cell_17"), 1); /* row 51 */
-    display(fx, "selected", text); CHECK(strstr(text, "T1") && strstr(text, "51"));
-    display(fx, "page", text); CHECK(!strcmp(text, "49-64"));
+    fx->setParameter(fx, param("cell_17"), 1); /* row 115 */
+    display(fx, "selected", text); CHECK(strstr(text, "T1") && strstr(text, "115"));
+    display(fx, "page", text); CHECK(!strcmp(text, "113-128"));
     fx->setParameter(fx, param("page"), 0);
     fx->setParameter(fx, param("cell_121"), 1); /* row 16 */
     for (int i = 0; i < 100; ++i) process(fx);
@@ -1204,7 +1204,7 @@ int main(void) {
     keyboard(fx, TB_REMOTE_CUT);
     display(fx, "cell_1", text); CHECK(strstr(text, "C3") && strstr(text, "095"));
     fx->setParameter(fx, param("cell_17"), 1);
-    fx->setParameter(fx, param("page"), 1.0f / 3.0f);
+    fx->setParameter(fx, param("page"), 1.0f / 7.0f);
     fx->setParameter(fx, param("cell_1"), 1); /* row 17 */
     CHECK(fx->getParameter(fx, param("cell_1")) == 1);
     fx->setParameter(fx, param("page"), 0);
@@ -1476,7 +1476,7 @@ int main(void) {
         CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
 
         /* Euclid GENERATE writes Euclidean pulses natively onto MPC Row 0. */
-        fx->setParameter(fx, param("eu_pulses"), 4.0f / 64.0f);
+        fx->setParameter(fx, param("eu_pulses"), 4.0f / 128.0f);
         fx->setParameter(fx, param("eu_note"), 60.0f / 127.0f);
         fx->setParameter(fx, param("eu_generate"), 1);
         CHECK(nm_wait_note(&nm, 0, 60, 4) && nm_has_note(&nm, 960, 60));
@@ -1919,7 +1919,7 @@ int main(void) {
         pthread_mutex_unlock(&nm.mu);
 
         /* Change P2 col 1 length to 8 steps (1920 ticks), switch back to P1 -> restores col 1=3840, col 2 untouched. */
-        fx->setParameter(fx, param("length"), 7.0f / 63.0f);
+        fx->setParameter(fx, param("length"), 7.0f / 127.0f);
         CHECK(nm_wait_set_len(&nm, 1, 1, 1920));
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_set_len(&nm, 1, 2, 3840));
@@ -2308,10 +2308,10 @@ int main(void) {
         uint32_t rev_p3 = nm_rev(&nm);
         fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
         CHECK(nm_wait_rev(&nm, rev_p3 + 2));
-        fx->setParameter(fx, param("length"), 31.0f / 63.0f);
+        fx->setParameter(fx, param("length"), 31.0f / 127.0f);
         CHECK(nm_wait_set_len(&nm, 1, 1, 7680));
         fx->setParameter(fx, param("head_2"), 1.0f);
-        fx->setParameter(fx, param("length"), 31.0f / 63.0f);
+        fx->setParameter(fx, param("length"), 31.0f / 127.0f);
         CHECK(nm_wait_set_len(&nm, 2, 1, 7680));
         wait_display(fx, "port_status", "Bass [KEY] [P3]");
         {
@@ -2579,7 +2579,7 @@ int main(void) {
             CHECK(nm_wait_rev_ge(nm, r0 + 2));
             /* Set col 1 length to slot_lens[sl] and enter a note with unique pitch/vel. */
             fx->setParameter(fx, param("head_1"), 1);
-            fx->setParameter(fx, param("length"), (float)(slot_lens[sl] - 1) / 63.0f);
+            fx->setParameter(fx, param("length"), (float)(slot_lens[sl] - 1) / 127.0f);
             fx->setParameter(fx, param("cell_1"), 1);
             input(fx, 0x90, 36 + sl, 80 + sl * 5);
             /* Enter a note on col 2 with unique pitch and custom gate. */
@@ -2746,6 +2746,53 @@ int main(void) {
         pthread_join(th, NULL); unlink(nm->path); unsetenv("TB_MPC_EXT_SOCK");
         pthread_mutex_destroy(&nm->mu);
         free(nm);
+    }
+
+    /* Pass 2 P3: 128-step multi-select across the 64-step boundary (TbStepMask lo+hi),
+     * page 7 (rows 113-128) editing, and TBF: + |MODE=MIDI round-trip. */
+    {
+        fx = VSTPluginMain(master); CHECK(fx);
+        fx->setParameter(fx, param("advance"), 0);
+        fx->setParameter(fx, param("length"), 1.0f); /* 128 steps */
+        display(fx, "length", text); CHECK(!strcmp(text, "128"));
+        /* Enter notes at step 63 (page 3, row 16) and step 66 (page 4, row 3). */
+        fx->setParameter(fx, param("page"), 3.0f / 7.0f);
+        display(fx, "page", text); CHECK(!strcmp(text, "49-64"));
+        fx->setParameter(fx, param("cell_121"), 1); /* row 64 (idx 63) */
+        input(fx, 0x90, 60, 100);
+        fx->setParameter(fx, param("page"), 4.0f / 7.0f);
+        display(fx, "page", text); CHECK(!strcmp(text, "65-80"));
+        fx->setParameter(fx, param("cell_17"), 1); /* row 67 (idx 66) */
+        input(fx, 0x90, 64, 110);
+        /* SELECT across the 64-step boundary (idx 63 + idx 66), copy, paste at page 7 row 121 (idx 120). */
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("select_mode"), 0);
+        fx->setParameter(fx, param("page"), 3.0f / 7.0f);
+        fx->setParameter(fx, param("cell_121"), 1); /* adds idx 63 to idx 66 */
+        fx->setParameter(fx, param("copy_step"), 1);
+        fx->setParameter(fx, param("select_mode"), 1);
+        fx->setParameter(fx, param("select_mode"), 0);
+        fx->setParameter(fx, param("page"), 7.0f / 7.0f);
+        display(fx, "page", text); CHECK(!strcmp(text, "113-128"));
+        fx->setParameter(fx, param("cell_65"), 1); /* row 121 (idx 120) */
+        fx->setParameter(fx, param("paste_step"), 1);
+        display(fx, "cell_65", text); CHECK(strstr(text, "C3"));
+        display(fx, "cell_89", text); CHECK(strstr(text, "E3")); /* row 124 (idx 123) */
+        /* Save in MIDI mode (TBF: + |MODE=MIDI), clear, and reload cleanly. */
+        fx->setParameter(fx, param("bridge_mode"), 1);
+        chunk = NULL; len = fx->dispatcher(fx, 23, 0, 0, &chunk, 0);
+        CHECK(len > 200 && len < TB_STATE_CAP);
+        char saved128[TB_STATE_CAP];
+        memcpy(saved128, chunk, (size_t)len); saved128[len] = '\0';
+        CHECK(!memcmp(saved128 + 16, "TBF:", 4) && strstr(saved128, "|MODE=MIDI") != NULL);
+        fx->setParameter(fx, param("clear_track"), 1);
+        display(fx, "cell_65", text); CHECK(strstr(text, "---"));
+        CHECK(fx->dispatcher(fx, 24, 0, len, saved128, 0));
+        display(fx, "cell_65", text); CHECK(strstr(text, "C3"));
+        display(fx, "cell_89", text); CHECK(strstr(text, "E3"));
+        display(fx, "length", text); CHECK(!strcmp(text, "128"));
+        CHECK(fx->getParameter(fx, param("bridge_mode")) == 1);
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
     }
 
     dlclose(fake);

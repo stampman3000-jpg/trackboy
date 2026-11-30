@@ -9,8 +9,9 @@
 #define TB_MPC_EXT_MAX_COLS     32  /* dynamic project track columns (scrolled in 8-col window) */
 #define TB_MPC_EXT_MAX_TRACKS   32  /* MPC tracks inspected per poll */
 #define TB_MPC_EXT_MAX_VOICES   4   /* 4-voice polyphonic packing per step inside 1 column */
-#define TB_MPC_EXT_MAX_STEPS    64  /* matches TB_STEPS */
-#define TB_MPC_EXT_MAX_NOTES    512 /* per clip read buffer */
+#define TB_MPC_EXT_MAX_STEPS    128 /* matches TB_STEPS */
+#define TB_MPC_EXT_MAX_NOTES    2048 /* matches bridge CB_MAX_READ_NOTES */
+#define TB_MPC_EXT_BATCH_LIMIT  512  /* matches bridge CB_MAX_BATCH_NOTES */
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
 #define TB_MPC_EXT_WRITE_Q      128 /* async write FIFO slots (fits 32-track SET_LEN + REPLACE_CLIP switches) */
 
@@ -123,6 +124,8 @@ typedef struct TbMpcExt {
     int             fd;
     char            sock_path[104];
     TbMpcExtSnap    snap;
+    TbMpcExtSnap   *poll_scratch;
+    TbMpcRawNote   *read_scratch;
     TbMpcWriteOp    q[TB_MPC_EXT_WRITE_Q];
     unsigned        q_head;
     unsigned        q_count;
