@@ -18,13 +18,12 @@ On its own it sequences over MIDI. With the optional `mpc-clip-bridge` addin it 
 
 ## Release Archives
 
-Each release publishes **two catalogue-standard plugin zips** (matching the [open-mpc portable catalog format](https://github.com/open-mpc/mpc-vst-plugins)) plus **one optional companion bridge zip**:
+TrackBoy 1.0.1 has two catalogue-standard plugin zips, one per MPC generation. [Open MPC portable catalog format](https://github.com/open-mpc/mpc-vst-plugins)
 
 | Archive | Target | Notes |
 |---|---|---|
 | `TrackBoy-1.0.1-mpc-armv7.zip` | Gen 1 MPC (32-bit ARM: One, One+, Live, Live II, X, X SE, Key 37, Key 61) | Standalone VST2 plugin + skin (`VST/trackboy-arm32.so`). Verified on Gen 1 MPC One. |
 | `TrackBoy-1.0.1-mpc-aarch64.zip` | Gen 2 MPC (64-bit ARM: One G2, XL, Live III, Key 37 G2) | Standalone VST2 plugin + skin (`VST/trackboy-arm64.so`). Built for Gen 2; untested on hardware. |
-| `clip-bridge-1.0.1.zip` *(optional)* | Gen 1 (`armhf`) + Gen 2 (`aarch64`) MPC OS `3.10.1.12` | Separate opt-in `LD_PRELOAD` addin for native MPC track & clip editing. Not bundled inside the plugin zips. |
 
 The original Akai Force is not supported by `mpc-clip-bridge` (the bridge refuses to arm there); TrackBoy still loads and sequences over MIDI.
 
@@ -35,9 +34,7 @@ See [INSTALL.md](INSTALL.md) for full scripted and manual instructions. In short
 1. **Install the plugin** matching your MPC generation (`TrackBoy-1.0.1-mpc-armv7.zip` for Gen 1, `TrackBoy-1.0.1-mpc-aarch64.zip` for Gen 2):
    - **Manual (MPC OS 3.10.1+, no SSH required):** unzip and copy `portable/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD inside `VST2 Plugins/`.
    - **Scripted (via SSH):** copy the unpacked `TrackBoy-1.0.1/` folder to `/tmp/` on the MPC and run `sh /tmp/TrackBoy-1.0.1/install.sh`.
-2. **Optionally install `clip-bridge-1.0.1.zip`** (Developer Mode SSH required):
-   - Unzip `clip-bridge-1.0.1.zip`, copy `clip-bridge-1.0.1/` to `/tmp/clip-bridge` on your MPC, and run `sh /tmp/clip-bridge/install-bridge.sh` (auto-detects `armv7` vs `aarch64`).
-   - Back up your projects first. `mpc-clip-bridge` is unofficial, experimental, and not affiliated with Akai Professional or inMusic.
+2. **Optionally install Clip Bridge** (Developer Mode SSH required). Choose the standalone addin zip for your MPC generation and follow its installer instructions. Back up your projects first. [Clip Bridge install guide](https://github.com/stampman3000-jpg/mpc-clip-bridge#install)
 
 ### MIDI fallback
 
@@ -79,7 +76,7 @@ Packaged release archives are written to `dist/`:
 
 - `dist/TrackBoy-1.0.1-mpc-armv7.zip`
 - `dist/TrackBoy-1.0.1-mpc-aarch64.zip`
-- `dist/clip-bridge-1.0.1.zip`
+- `dist/clip-bridge-1.0.1.zip` (combined companion archive produced by the source packager. The beta install guide uses Clip Bridge's standalone zips.)
 
 The skin uses Titillium Web from `$MPC_VST/tools/html_art/fonts`, passed through `TRACKERBOY_SKIN_FONT_DIR`.
 
