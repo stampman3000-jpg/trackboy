@@ -567,21 +567,72 @@ static void native_mark_edited(Adapter *s) {
     native_capture_slot(s, s->engine.active_slot);
 }
 
-static int native_lanes_differ(const TbMpcExtSnap *a, const TbMpcExtSnap *b) {
-    if (a->lane_count != b->lane_count) return 1;
+static int native_slot_has_col(const NativePatternSlot *ns, uint32_t mpc_col) {
+    if (!ns || !ns->initialized) return 0;
+    for (int t = 0; t < TB_MPC_EXT_MAX_COLS; ++t) {
+        if (ns->lane[t].valid && ns->lane[t].mpc_col == mpc_col) return 1;
+    }
+    return 0;
+}
+
+static uint8_t native_slot_default_len(const NativePatternSlot *ns, int preferred_col) {
+    if (!ns || !ns->initialized) return 16;
+    uint8_t lens[TB_MPC_EXT_MAX_COLS];
+    uint8_t counts[TB_MPC_EXT_MAX_COLS];
+    int unique = 0;
+    uint8_t pref_len = 0;
+    for (int t = 0; t < TB_MPC_EXT_MAX_COLS; ++t) {
+        const TbMpcLane *l = &ns->lane[t];
+        if (!l->valid || l->length < 1 || l->length > TB_MPC_EXT_MAX_STEPS) continue;
+        if (preferred_col >= 0 && (int)l->mpc_col == preferred_col) pref_len = l->length;
+        int found = -1;
+        for (int k = 0; k < unique; ++k) {
+            if (lens[k] == l->length) { found = k; break; }
+        }
+        if (found >= 0) counts[found]++;
+        else { lens[unique] = l->length; counts[unique] = 1; unique++; }
+    }
+    if (unique == 0) return 16;
+    uint8_t best_len = lens[0], best_cnt = counts[0];
+    for (int k = 1; k < unique; ++k) {
+        if (counts[k] > best_cnt || (counts[k] == best_cnt && pref_len && lens[k] == pref_len)) {
+            best_len = lens[k];
+            best_cnt = counts[k];
+        }
+    }
+    return best_len;
+}
+
+static int native_lane_equal(const TbMpcLane *la, const TbMpcLane *lb) {
+    if (la->valid != lb->valid || la->mpc_col != lb->mpc_col || la->length != lb->length) return 0;
+    for (int st = 0; st < TB_MPC_EXT_MAX_STEPS; ++st) {
+        const TbMpcCell *ca = &la->step[st], *cb = &lb->step[st];
+        if (ca->count != cb->count || ca->overflow != cb->overflow) return 0;
+        for (unsigned v = 0; v < ca->count; ++v) {
+            const TbMpcVoice *va = &ca->voice[v], *vb = &cb->voice[v];
+            if (va->note != vb->note || va->velocity != vb->velocity || va->gate != vb->gate ||
+                va->prob != vb->prob || va->timing != vb->timing || va->timing_set != vb->timing_set)
+                return 0;
+        }
+    }
+    return 1;
+}
+
+/* Compare all lanes present in `a` against `b` matched by mpc_col; returns 1 if
+ * any existing lane disappeared or changed, 0 if existing lanes are unchanged
+ * (even when `b` adds brand-new tracks). */
+static int native_existing_lanes_differ(const TbMpcExtSnap *a, const TbMpcExtSnap *b) {
     for (uint32_t i = 0; i < a->lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
-        const TbMpcLane *la = &a->lane[i], *lb = &b->lane[i];
-        if (la->valid != lb->valid || la->mpc_col != lb->mpc_col || la->length != lb->length) return 1;
-        for (int st = 0; st < TB_MPC_EXT_MAX_STEPS; ++st) {
-            const TbMpcCell *ca = &la->step[st], *cb = &lb->step[st];
-            if (ca->count != cb->count || ca->overflow != cb->overflow) return 1;
-            for (unsigned v = 0; v < ca->count; ++v) {
-                const TbMpcVoice *va = &ca->voice[v], *vb = &cb->voice[v];
-                if (va->note != vb->note || va->velocity != vb->velocity || va->gate != vb->gate ||
-                    va->prob != vb->prob || va->timing != vb->timing || va->timing_set != vb->timing_set)
-                    return 1;
+        const TbMpcLane *la = &a->lane[i];
+        if (!la->valid) continue;
+        const TbMpcLane *lb = NULL;
+        for (uint32_t j = 0; j < b->lane_count && j < TB_MPC_EXT_MAX_COLS; ++j) {
+            if (b->lane[j].valid && b->lane[j].mpc_col == la->mpc_col) {
+                lb = &b->lane[j];
+                break;
             }
         }
+        if (!lb || !native_lane_equal(la, lb)) return 1;
     }
     return 0;
 }
@@ -659,11 +710,29 @@ static int sync_mpc_ext(Adapter *s) {
                 s->native_switch_guard = 2;
             } else if (s->native_switch_guard == 2 && fresh.rev != s->native_switch_rev) {
                 s->native_switch_rev = fresh.rev;
-                if (native_lanes_differ(&s->mpc_snap, &fresh)) {
+                if (native_existing_lanes_differ(&s->mpc_snap, &fresh)) {
                     s->native_skip_capture = 1;
                     skip_capture = 1;
                     s->clipboard_notice = 10;
                     s->clipboard_notice_frames = 88200;
+                }
+            }
+            /* New track appearing mid-session: bind it to the active slot's loop length
+             * with a single SET_LEN so it doesn't follow the MPC sequence length. */
+            if (!project_changed && !skip_capture) {
+                NativePatternSlot *cur_slot = &s->native_slots[s->engine.active_slot];
+                if (cur_slot->initialized) {
+                    uint8_t def_len = native_slot_default_len(cur_slot, s->cursor_mpc_col);
+                    int queued_new = 0;
+                    for (uint32_t i = 0; i < fresh.lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
+                        TbMpcLane *nl = &fresh.lane[i];
+                        if (!nl->valid || native_slot_has_col(cur_slot, nl->mpc_col)) continue;
+                        (void)tb_mpc_ext_queue_set_len(&s->mpc_ext, nl->mpc_col, 0u,
+                                                       fresh.epoch, (int64_t)def_len * 240);
+                        nl->length = def_len;
+                        queued_new = 1;
+                    }
+                    if (queued_new && s->native_switch_guard == 2) s->native_switch_guard = 1;
                 }
             }
             if (project_changed || !s->view_loaded) {
@@ -1087,6 +1156,7 @@ static void native_push_slot(Adapter *s, int slot) {
     } else {
         /* Match saved pattern lanes to live project tracks by mpc_col so track
          * add/remove/rename never scrambles saved patterns. */
+        uint8_t slot_def_len = native_slot_default_len(dst, s->cursor_mpc_col);
         TbMpcLane remapped[TB_MPC_EXT_MAX_COLS];
         memset(remapped, 0, sizeof remapped);
         for (int t = 0; t < TB_MPC_EXT_MAX_COLS; ++t) {
@@ -1108,6 +1178,7 @@ static void native_push_slot(Adapter *s, int slot) {
                 memcpy(remapped[t].track_name, live->track_name, sizeof remapped[t].track_name);
             } else {
                 remapped[t] = *live;
+                remapped[t].length = slot_def_len;
                 native_lane_clear_steps(&remapped[t]);
             }
         }

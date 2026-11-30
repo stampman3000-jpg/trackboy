@@ -2228,6 +2228,86 @@ int main(void) {
         pthread_mutex_destroy(&nm.mu);
     }
 
+    /* Pass 2 P1(a): New track appearing mid-session on pattern 3 gets one SET_LEN
+     * with the active slot's length (existing tracks untouched), and pattern switches
+     * away and back keep the new lane's length consistent. */
+    {
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.rev = 1; nm.len_ticks = 3840;
+        nm.track_count = 3;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
+        nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "Bass", "" };
+        nm.col_len_ticks[1] = 3840; /* 16 steps on P1 */
+        nm.col_len_ticks[2] = 3840; /* 16 steps on P1 */
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p1a_newtrk_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+        /* Switch to Pattern 3 and set both tracks to 32 steps (7680 ticks). */
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 1, 3840));
+        CHECK(nm_wait_set_len(&nm, 2, 1, 3840));
+        fx->setParameter(fx, param("length"), 31.0f / 63.0f);
+        CHECK(nm_wait_set_len(&nm, 1, 2, 7680));
+        fx->setParameter(fx, param("head_2"), 1.0f);
+        fx->setParameter(fx, param("length"), 31.0f / 63.0f);
+        CHECK(nm_wait_set_len(&nm, 2, 2, 7680));
+        wait_display(fx, "port_status", "Bass [KEY] [P3]");
+        {
+            struct timespec ts = { 0, 100000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        uint32_t sl1 = nm.set_len_calls[1], sl2 = nm.set_len_calls[2];
+        uint32_t rep1 = nm.replace_calls[1], rep2 = nm.replace_calls[2];
+        /* Add a new drum track col 3 mid-session while on P3 (defaulting to sequence len = 64 steps). */
+        nm.tracks[3] = (MockMpcTrack){ 3, "drum", "Kit2", "" };
+        nm.col_len_ticks[3] = 15360;
+        nm.track_count = 4;
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+
+        wait_display(fx, "head_3", "Kit2 DRM");
+        CHECK(nm_wait_set_len(&nm, 3, 1, 7680));
+        {
+            struct timespec ts = { 0, 250000000L };
+            nanosleep(&ts, NULL);
+        }
+        pthread_mutex_lock(&nm.mu);
+        CHECK(nm.set_len_calls[3] == 1 && nm.last_set_len[3] == 7680 && nm.replace_calls[3] == 0);
+        CHECK(nm.set_len_calls[1] == sl1 && nm.set_len_calls[2] == sl2);
+        CHECK(nm.replace_calls[1] == rep1 && nm.replace_calls[2] == rep2);
+        pthread_mutex_unlock(&nm.mu);
+
+        /* Switch P3 -> P1 (existing slot, 16 steps): col 3 gets P1's length (3840). */
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_set_len(&nm, 3, 2, 3840));
+        /* Switch P1 -> P4 (fresh slot): col 3 gets empty steps + 16 steps (3840). */
+        fx->setParameter(fx, param("pattern"), 3.0f / 7.0f);
+        CHECK(nm_wait_set_len(&nm, 3, 3, 3840));
+        /* Switch P4 -> P3: col 3 restores its captured 32-step length (7680). */
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_set_len(&nm, 3, 4, 7680));
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
     dlclose(fake);
     puts("VST host and fake ALSA integration passed");
     return 0;
