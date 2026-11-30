@@ -140,10 +140,12 @@ typedef struct {
     int track_count;
     int64_t len_ticks;
     int64_t col_len_ticks[16];
+    int report_loop_len;
     int claimed_notes[16];
     uint32_t set_len_calls[16];
     int64_t last_set_len[16];
     uint32_t replace_calls[16];
+    int reject_next_replace;
     int drop_hellos;
     int offline;
     MockMpcNote notes[64];
@@ -230,9 +232,13 @@ static void *native_mock_main(void *arg) {
                         int nc = (c < 16 && m->claimed_notes[c] > 0) ? m->claimed_notes[c]
                             : (m->multi_col && c < 10) ? m->col_count[c]
                             : ((c == 1) ? m->count : 0);
-                        int64_t lt = (c < 16 && m->col_len_ticks[c] > 0) ? m->col_len_ticks[c] : m->len_ticks;
-                        snprintf(r, sizeof r, "CLIP col=%u row=0 state=4 notes=%d len=%lld sel=%d\n",
-                                 c, nc, (long long)lt, c == 1 ? 1 : 0);
+                        int64_t loop_len = c < 16 ? m->col_len_ticks[c] : 0;
+                        int64_t lt = loop_len > 0 ? loop_len : m->len_ticks;
+                        char loop_field[40] = "";
+                        if (m->report_loop_len)
+                            snprintf(loop_field, sizeof loop_field, " loop_len=%lld", (long long)loop_len);
+                        snprintf(r, sizeof r, "CLIP col=%u row=0 state=4 notes=%d len=%lld sel=%d%s\n",
+                                 c, nc, (long long)lt, c == 1 ? 1 : 0, loop_field);
                         nm_send_all(cfd, r);
                     }
                     char ebuf[64];
@@ -274,7 +280,7 @@ static void *native_mock_main(void *arg) {
                     m->set_len_calls[col]++;
                     m->last_set_len[col] = lt;
                 }
-                if (col == 1) m->len_ticks = lt;
+                if (col == 1 && !m->report_loop_len) m->len_ticks = lt;
                 m->rev++;
                 char r[96]; snprintf(r, sizeof r, "OK len=%lld\n", lt); nm_send_all(cfd, r);
             } else if (!strncmp(line, "CLEAR 1 0", 9)) {
@@ -283,6 +289,16 @@ static void *native_mock_main(void *arg) {
                 unsigned col = 0, row = 0; int nf = -1, cnt = 0; long long t0 = 0, t1 = 0;
                 sscanf(line + 8, "%u %u %d %lld %lld %d", &col, &row, &nf, &t0, &t1, &cnt);
                 if (col < 16) m->replace_calls[col]++;
+                if (m->reject_next_replace) {
+                    m->reject_next_replace = 0;
+                    pthread_mutex_unlock(&m->mu);
+                    for (int i = 0; i < cnt; ++i) {
+                        char nl[128];
+                        if (nm_read_ln(cfd, &m->stop, nl, sizeof nl) < 0) break;
+                    }
+                    nm_send_all(cfd, "ERR replace_rejected\n");
+                    continue;
+                }
                 if (m->multi_col && col < 10) {
                     int out_n = 0;
                     for (int i = 0; i < m->col_count[col]; ++i) {
@@ -335,6 +351,11 @@ static int nm_has_note(NativeMock *m, int64_t tick, int note) {
         if (m->notes[i].tick == tick && m->notes[i].note == note) { found = 1; break; }
     pthread_mutex_unlock(&m->mu);
     return found;
+}
+
+static int same_note(const MockMpcNote *a, const MockMpcNote *b) {
+    return a->tick == b->tick && a->len == b->len && a->note == b->note &&
+           a->vel == b->vel && a->prob == b->prob;
 }
 
 static uint32_t nm_rev(NativeMock *m) {
@@ -2010,6 +2031,16 @@ int main(void) {
         }
         display(fx, "port_status", text); CHECK(!strcmp(text, "Drums [DRM] [P3]"));
 
+        /* Saving under a new title keeps the bank while the project epoch stays live. */
+        pthread_mutex_lock(&nm.mu);
+        snprintf(nm.project_name, sizeof nm.project_name, "MySet Copy");
+        nm.track_count = 2;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "drum", "SavedDrums", "" };
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "port_status", "SavedDrums [DRM] [P3]");
+
         /* Switch P3 -> P1: P1's notes must be re-pushed, NOT cleared! */
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, 36, 2) && nm_has_note(&nm, 960, 38));
@@ -2126,6 +2157,18 @@ int main(void) {
         CHECK(nm_wait_note(&nm, 0, p3_drum, 1));
         fx->setParameter(fx, param("pattern"), 0.0f);
         CHECK(nm_wait_note(&nm, 0, 38, 1));
+
+        /* An unchanged Row 0 readback after a rejected switch cannot replace P3. */
+        pthread_mutex_lock(&nm.mu);
+        nm.reject_next_replace = 1;
+        pthread_mutex_unlock(&nm.mu);
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        wait_display(fx, "port_status", "MPC UNDO/EXT - SLOT KEPT");
+        CHECK(nm_has_note(&nm, 0, 38));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_note(&nm, 0, 38, 1));
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(nm_wait_note(&nm, 0, p3_drum, 1));
 
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
@@ -2404,18 +2447,16 @@ int main(void) {
         snprintf(expected_vo, sizeof expected_vo, "CLIP LONGER THAN %d - VIEW ONLY", TB_STEPS);
         int64_t max_ticks = (int64_t)TB_STEPS * 240;
 
-        /* P2(a) & P2(b): 128-step (or >TB_STEPS) live clip stays untouched across switches & edits,
-         * while sibling editable track still works normally. */
+        /* Two tracks report the same 16-bar extent. Only one has a 16-bar loop. */
         NativeMock nm;
         memset(&nm, 0, sizeof nm);
         pthread_mutex_init(&nm.mu, NULL);
-        nm.rev = 1; nm.len_ticks = 3840;
+        nm.rev = 1; nm.len_ticks = 16 * 3840; nm.report_loop_len = 1;
         nm.track_count = 3;
         nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
         nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
         nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "LongKeys", "" };
-        nm.col_len_ticks[1] = 3840;
-        nm.col_len_ticks[2] = max_ticks + 15360; /* strictly longer than TB_STEPS */
+        nm.col_len_ticks[2] = nm.len_ticks;
         nm.notes[0] = (MockMpcNote){ 0, 240, 36, 110, 100 };
         nm.count = 1;
         snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p2_long_%d.sock", (int)getpid());
@@ -2463,7 +2504,7 @@ int main(void) {
         }
         pthread_mutex_lock(&nm.mu);
         CHECK(nm.set_len_calls[2] == 0 && nm.replace_calls[2] == 0);
-        CHECK(nm.col_len_ticks[2] == max_ticks + 15360);
+        CHECK(nm.col_len_ticks[2] == 16 * 3840 && nm.len_ticks == 16 * 3840);
         pthread_mutex_unlock(&nm.mu);
         /* Sibling editable lane (col 1) still edits cleanly. */
         fx->setParameter(fx, param("head_1"), 1);
@@ -2522,6 +2563,16 @@ int main(void) {
         CHECK(nm.set_len_calls[1] == sl1_c && nm.replace_calls[1] == rep1_c);
         pthread_mutex_unlock(&nm.mu);
 
+        /* Once the live track fits again, its view-only notice clears on the next poll. */
+        pthread_mutex_lock(&nm.mu);
+        nm.claimed_notes[1] = 0;
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "port_status", "Drums [DRM] [P2]");
+        fx->setParameter(fx, param("cell_1"), 1);
+        input(fx, 0x90, 38, 100);
+        CHECK(nm_wait_note(&nm, 0, 38, 1));
+
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
         pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
@@ -2541,9 +2592,10 @@ int main(void) {
         nm->tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
         nm->tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
         nm->tracks[2] = (MockMpcTrack){ 2, "keygroup", "Synth", "" };
-        nm->col_len_ticks[1] = 3840;
+        nm->col_len_ticks[1] = TB_STEPS * 240;
         nm->col_len_ticks[2] = 3840;
-        nm->col_notes[1][0] = (MockMpcNote){ 0, 240, 36, 110, 100 };
+        const MockMpcNote p1_drum = { (TB_STEPS - 1) * 240, 240, 36, 110, 100 };
+        nm->col_notes[1][0] = p1_drum;
         nm->col_count[1] = 1;
         nm->col_notes[2][0] = (MockMpcNote){ 240, 480, 60, 95, 75 };
         nm->col_count[2] = 1;
@@ -2570,7 +2622,12 @@ int main(void) {
         CHECK(!memcmp(p1_only + 16, "TB3:", 4));
 
         /* 2. Populate all 8 patterns with distinct notes, velocities, gates, timing, lengths, and scale. */
-        static const int slot_lens[8] = { 16, 8, 32, 12, 24, 16, 4, 64 };
+        static const int slot_lens[8] = { TB_STEPS, 8, 32, 12, 24, 16, 4, 64 };
+        MockMpcNote drums[8] = { p1_drum }, keys[8] = { nm->col_notes[2][0] };
+        fx->setParameter(fx, param("bridge_mode"), 1);
+        fx->setParameter(fx, param("length"), 1); /* Exercise a TBF base alongside NB1. */
+        fx->setParameter(fx, param("bridge_mode"), 0);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
         fx->setParameter(fx, param("advance"), 0);
         fx->setParameter(fx, param("scale"), 7.0f / 7.0f); /* MPC DRUMS scale on active track */
         for (int sl = 1; sl < 8; ++sl) {
@@ -2593,6 +2650,11 @@ int main(void) {
             }
             struct timespec ts = { 0, 120000000L };
             nanosleep(&ts, NULL);
+            pthread_mutex_lock(&nm->mu);
+            CHECK(nm->col_count[1] == 1 && nm->col_count[2] == 1);
+            drums[sl] = nm->col_notes[1][0];
+            keys[sl] = nm->col_notes[2][0];
+            pthread_mutex_unlock(&nm->mu);
         }
         /* Switch back to Pattern 3 (slot 2) as the saved active slot. */
         {
@@ -2607,7 +2669,31 @@ int main(void) {
         char saved8[TB_STATE_CAP];
         memcpy(saved8, chunk, (size_t)len); saved8[len] = '\0';
         CHECK(strstr(saved8, "|NB1:") != NULL);
-        CHECK(!memcmp(saved8 + 16, "TB3:", 4)); /* compact single-slot base kept state tiny */
+        CHECK(!memcmp(saved8 + 16, "TBF:", 4));
+
+        /* A 16-bar live clip must not replace or erase that track's stored lanes. */
+        fx->setParameter(fx, param("head_1"), 1);
+        pthread_mutex_lock(&nm->mu);
+        nm->col_len_ticks[1] = 16 * 3840;
+        nm->col_notes[1][0] = p1_drum;
+        nm->col_count[1] = 1;
+        nm->rev++;
+        uint32_t locked_replaces = nm->replace_calls[1], locked_lengths = nm->set_len_calls[1];
+        pthread_mutex_unlock(&nm->mu);
+        wait_display(fx, "length", "128");
+        uint32_t r0 = nm_rev(nm);
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        CHECK(nm_wait_rev_ge(nm, r0 + 1));
+        r0 = nm_rev(nm);
+        fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+        CHECK(fx->dispatcher(fx, 23, 0, 0, &chunk, 0) > 0);
+        CHECK(nm_wait_rev_ge(nm, r0 + 1));
+        const char *nb1 = strstr(chunk, "|NB1:");
+        CHECK(nb1 && !strcmp(nb1, strstr(saved8, "|NB1:")));
+        pthread_mutex_lock(&nm->mu);
+        CHECK(nm->replace_calls[1] == locked_replaces && nm->set_len_calls[1] == locked_lengths);
+        CHECK(nm->col_len_ticks[1] == 16 * 3840 && nm->col_notes[1][0].tick == p1_drum.tick);
+        pthread_mutex_unlock(&nm->mu);
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
         /* 3. Reload into a fresh plugin instance (bridge temporarily offline -> pre-connect load)
@@ -2615,6 +2701,7 @@ int main(void) {
         pthread_mutex_lock(&nm->mu);
         nm->offline = 1;
         nm->epoch = 11; /* simulate fresh MPC project open (new epoch) */
+        nm->col_len_ticks[1] = TB_STEPS * 240; /* MPC reloads the main clip independently. */
         uint32_t rep1_before = nm->replace_calls[1], rep2_before = nm->replace_calls[2];
         uint32_t sl1_before = nm->set_len_calls[1], sl2_before = nm->set_len_calls[2];
         pthread_mutex_unlock(&nm->mu);
@@ -2647,36 +2734,42 @@ int main(void) {
             nanosleep(&ts, NULL);
             pthread_mutex_lock(&nm->mu);
             CHECK(nm->col_len_ticks[1] == (int64_t)slot_lens[sl] * 240);
-            CHECK(nm->col_count[1] == 1 && nm->col_notes[1][0].note == 36 + sl);
-            if (sl == 0) {
-                CHECK(nm->col_count[2] == 1 && nm->col_notes[2][0].note == 60 &&
-                      nm->col_notes[2][0].len == 480 && nm->col_notes[2][0].prob == 75);
-            } else {
-                CHECK(nm->col_count[2] == 1 && nm->col_notes[2][0].note == 60 + sl * 2 &&
-                      nm->col_notes[2][0].vel == 90 + sl * 3);
-                if (sl == 2) CHECK(nm->col_notes[2][0].tick > 0);
-            }
+            CHECK(nm->col_count[1] == 1 && same_note(&nm->col_notes[1][0], &drums[sl]));
+            CHECK(nm->col_count[2] == 1 && same_note(&nm->col_notes[2][0], &keys[sl]));
             pthread_mutex_unlock(&nm->mu);
         }
 
-        /* 4. Post-connect reload (while already connected) also performs zero bridge writes. */
+        /* 4. The chunk can arrive before the bridge moves to the reloaded project. */
         pthread_mutex_lock(&nm->mu);
         rep1_before = nm->replace_calls[1]; rep2_before = nm->replace_calls[2];
         sl1_before = nm->set_len_calls[1]; sl2_before = nm->set_len_calls[2];
         pthread_mutex_unlock(&nm->mu);
         CHECK(fx->dispatcher(fx, 24, 0, len, saved8, 0));
-        {
-            struct timespec ts = { 0, 150000000L };
-            nanosleep(&ts, NULL);
-        }
+        fx->setParameter(fx, param("head_1"), 1);
+        wait_display(fx, "length", "32");
+        pthread_mutex_lock(&nm->mu);
+        nm->col_len_ticks[1] = TB_STEPS * 240;
+        nm->col_notes[1][0] = p1_drum;
+        nm->epoch++;
+        nm->rev++;
+        pthread_mutex_unlock(&nm->mu);
+        wait_display(fx, "length", "128");
+        CHECK(fx->dispatcher(fx, 23, 0, 0, &chunk, 0) > 0);
+        nb1 = strstr(chunk, "|NB1:");
+        CHECK(nb1 && !strcmp(nb1, strstr(saved8, "|NB1:")));
         pthread_mutex_lock(&nm->mu);
         CHECK(nm->replace_calls[1] == rep1_before && nm->replace_calls[2] == rep2_before);
         CHECK(nm->set_len_calls[1] == sl1_before && nm->set_len_calls[2] == sl2_before);
         pthread_mutex_unlock(&nm->mu);
 
-        /* 5. Old-format save (no |NB1: section) loads cleanly without error. */
-        CHECK(fx->dispatcher(fx, 24, 0, (intptr_t)strlen(p1_only) + 1, p1_only, 0));
+        /* 5. A pre-NB1, pattern-1-only save round-trips byte for byte. */
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        fx = VSTPluginMain(master); CHECK(fx);
+        intptr_t p1_len = (intptr_t)strlen(p1_only) + 1;
+        CHECK(fx->dispatcher(fx, 24, 0, p1_len, p1_only, 0));
         CHECK((int)(fx->getParameter(fx, param("pattern")) * 7.0f + 0.5f) == 0);
+        CHECK(fx->dispatcher(fx, 23, 0, 0, &chunk, 0) == p1_len);
+        CHECK(!memcmp(chunk, p1_only, (size_t)p1_len));
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
 
         /* 6. Dense 8-slot x 8-track project (8 slots x 8 tracks x 32 notes = 2048 notes)

@@ -73,6 +73,7 @@ typedef struct TbMpcLane {
     uint8_t  has_clip;       /* 1 if a native clip exists at (mpc_col, row) */
     uint8_t  length;         /* 1..TB_MPC_EXT_MAX_STEPS native clip length in 16th steps */
     uint8_t  view_only;      /* bitmask: TB_MPC_VIEW_ONLY_* when clip can't be losslessly represented */
+    uint8_t  follows_sequence; /* row 0 with no independent track loop */
     uint32_t state;          /* native MPC clip playback state */
     uint32_t note_count;     /* total notes in native clip */
     uint32_t overflow;       /* notes dropped because >4 simultaneous hits on one step */

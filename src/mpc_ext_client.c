@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #define MPC_TICKS_PER_STEP 240 /* 960 PPQ / 4 (16th note) */
+#define MPC_GRID_TICKS (TB_MPC_EXT_MAX_STEPS * MPC_TICKS_PER_STEP)
 
 static void lane_clear(TbMpcLane *l) {
     memset(l, 0, sizeof *l);
@@ -55,8 +56,9 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
 
     int steps = 16;
     if (len_ticks > 0) {
-        if (len_ticks > (int64_t)TB_MPC_EXT_MAX_STEPS * MPC_TICKS_PER_STEP) {
+        if (len_ticks > MPC_GRID_TICKS) {
             out_lane->view_only |= TB_MPC_VIEW_ONLY_LEN;
+            len_ticks = MPC_GRID_TICKS;
         }
         int64_t rounded = (len_ticks + (MPC_TICKS_PER_STEP / 2)) / MPC_TICKS_PER_STEP;
         if (rounded < 1) rounded = 1;
@@ -68,15 +70,11 @@ void tb_mpc_ext_pack_clip(uint32_t mpc_col, int has_clip, uint32_t state,
     uint32_t overflow = 0;
     for (uint32_t i = 0; i < note_count; ++i) {
         const TbMpcRawNote *rn = &notes[i];
-        int64_t raw_step = (rn->tick >= 0)
-            ? (rn->tick + (MPC_TICKS_PER_STEP / 2)) / MPC_TICKS_PER_STEP
-            : 0;
-        if (raw_step < 0) raw_step = 0;
-        if (raw_step >= TB_MPC_EXT_MAX_STEPS) {
+        if (rn->tick >= MPC_GRID_TICKS - MPC_TICKS_PER_STEP / 2) {
             out_lane->view_only |= TB_MPC_VIEW_ONLY_LEN;
             continue;
         }
-        int s = (int)raw_step;
+        int s = rn->tick >= 0 ? (int)(rn->tick + MPC_TICKS_PER_STEP / 2) / MPC_TICKS_PER_STEP : 0;
 
         TbMpcCell *cell = &out_lane->step[s];
         if (cell->count >= TB_MPC_EXT_MAX_VOICES) {
@@ -296,7 +294,25 @@ typedef struct {
     uint32_t state;
     uint32_t notes;
     int64_t  len_ticks;
+    int64_t  loop_len_ticks; /* -1 with older bridges */
 } ListedSlot;
+
+static int64_t unlooped_clip_length(int64_t sequence_ticks, const TbMpcRawNote *notes,
+                                    uint32_t count) {
+    if (sequence_ticks <= MPC_GRID_TICKS) return sequence_ticks;
+    const int64_t bar_ticks = 16 * MPC_TICKS_PER_STEP;
+    int64_t end = bar_ticks;
+    for (uint32_t i = 0; i < count; ++i) {
+        const TbMpcRawNote *note = &notes[i];
+        int64_t tick = note->tick > 0 ? note->tick : 0;
+        /* Include the rounded step and the note's full duration. */
+        int64_t duration = note->length > MPC_TICKS_PER_STEP / 2
+            ? note->length : MPC_TICKS_PER_STEP / 2 + 1;
+        if (tick >= MPC_GRID_TICKS || duration > MPC_GRID_TICKS - tick) return MPC_GRID_TICKS + 1;
+        if (tick + duration > end) end = tick + duration;
+    }
+    return (end + bar_ticks - 1) / bar_ticks * bar_ticks;
+}
 
 static int read_clip_notes(int fd, uint32_t col, uint32_t row,
                            TbMpcRawNote *out, uint32_t cap, uint32_t *out_count) {
@@ -436,17 +452,19 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
         if (!strncmp(line, "ERR", 3)) return 0;
         if (!strncmp(line, "CLIP ", 5)) {
             uint32_t col = 0, row = 0, st = 0, notes = 0;
-            int64_t len = 0;
+            int64_t len = 0, loop_len = -1;
             if (!parse_u32_kv(line, "col=", &col) || !parse_u32_kv(line, "row=", &row)) continue;
             (void)parse_u32_kv(line, "state=", &st);
             (void)parse_u32_kv(line, "notes=", &notes);
-            (void)parse_i64_kv(line, "len=", &len);
+            (void)parse_i64_kv(line, " len=", &len);
+            if (row == 0u) (void)parse_i64_kv(line, " loop_len=", &loop_len);
             if (col < TB_MPC_EXT_MAX_TRACKS) {
                 if (row == target_row) {
                     row_slots[col].present = 1;
                     row_slots[col].state = st;
                     row_slots[col].notes = notes;
                     row_slots[col].len_ticks = len;
+                    row_slots[col].loop_len_ticks = loop_len;
                 }
                 if (row == 0u) {
                     row0_slots[col].present = 1;
@@ -498,8 +516,13 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
             }
         }
         TbMpcLane *packed = &next->lane[out_idx];
-        tb_mpc_ext_pack_clip(col, row_slots[col].present, row_slots[col].state,
-                             row_slots[col].len_ticks, raw, nread, packed);
+        const ListedSlot *slot = &row_slots[col];
+        int64_t len_ticks = slot->len_ticks;
+        int follows_sequence = slot->present && target_row == 0u && slot->loop_len_ticks == 0;
+        if (follows_sequence) len_ticks = unlooped_clip_length(len_ticks, raw, nread);
+        if (slot->loop_len_ticks > 0) len_ticks = slot->loop_len_ticks;
+        tb_mpc_ext_pack_clip(col, slot->present, slot->state, len_ticks, raw, nread, packed);
+        packed->follows_sequence = (uint8_t)follows_sequence;
         if (row_slots[col].present && row_slots[col].notes > nread) {
             packed->view_only |= TB_MPC_VIEW_ONLY_NOTES;
             packed->note_count = row_slots[col].notes;
@@ -705,7 +728,8 @@ static void *poll_thread(void *arg) {
             if (changed) c->snap = *next;
             pthread_mutex_unlock(&c->lock);
             atomic_store_explicit(&c->active, 1, memory_order_release);
-            if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
+            if (changed || drained_seq != synced)
+                atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
             atomic_store_explicit(&c->snap_write_seq, drained_seq, memory_order_release);
         } else {
             fail_streak = 0;
