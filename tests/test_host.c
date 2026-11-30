@@ -412,6 +412,160 @@ static int nm_wait_set_len(NativeMock *m, unsigned col, uint32_t expected_calls,
     return 0;
 }
 
+static void nm_expect_lane(NativeMock *m, unsigned col, const MockMpcNote *notes, int count) {
+    for (int i = 0; i < 100; ++i) {
+        pthread_mutex_lock(&m->mu);
+        int match = m->col_count[col] == count;
+        for (int n = 0; match && n < count; ++n)
+            match = same_note(&m->col_notes[col][n], &notes[n]);
+        pthread_mutex_unlock(&m->mu);
+        if (match) return;
+        struct timespec ts = { 0, 10000000L };
+        nanosleep(&ts, NULL);
+    }
+    fprintf(stderr, "MPC column %u did not restore the expected %d notes\n", col, count);
+    exit(1);
+}
+
+static void test_native_added_tracks(void) {
+    const MockMpcNote p1[] = { { 0, 240, 36, 100, 100 }, { 0, 240, 60, 100, 100 } };
+    const MockMpcNote p2[] = { { 0, 240, 38, 100, 100 }, { 0, 240, 67, 100, 100 } };
+    const MockMpcNote bass[] = { { 0, 240, 45, 101, 100 }, { 486, 180, 48, 89, 73 } };
+    const MockMpcNote long_synth = { 4800, 240, 69, 96, 100 };
+    const MockMpcNote keys[] = { { 0, 240, 62, 93, 100 }, { 240, 240, 65, 97, 100 } };
+    NativeMock nm = { 0 };
+    pthread_mutex_init(&nm.mu, NULL);
+    nm.rev = 1; nm.len_ticks = 3840; nm.multi_col = 1; nm.report_loop_len = 1;
+    nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+    nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
+    nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "Synth", "" };
+    nm.track_count = 3;
+    for (int col = 1; col <= 2; ++col) {
+        nm.col_len_ticks[col] = 3840;
+        nm.col_notes[col][0] = p1[col - 1];
+        nm.col_count[col] = 1;
+    }
+    snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_added_tracks_%d.sock", (int)getpid());
+    unlink(nm.path);
+    nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+    struct sockaddr_un sa = { 0 };
+    sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+    CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+    pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+    setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+    AEffect *fx = VSTPluginMain(master); CHECK(fx);
+    wait_display(fx, "port_status", "Drums [DRM] [P1]");
+    fx->setParameter(fx, param("bridge_mode"), 1);
+    fx->setParameter(fx, param("length"), 1); /* Exercise a TBF base as well as NB1. */
+    fx->setParameter(fx, param("bridge_mode"), 0);
+    wait_display(fx, "port_status", "Drums [DRM] [P1]");
+    fx->setParameter(fx, param("advance"), 0);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    fx->setParameter(fx, param("cell_1"), 1);
+    input(fx, 0x90, 38, 100);
+    fx->setParameter(fx, param("cell_2"), 1);
+    input(fx, 0x90, 67, 100);
+    nm_expect_lane(&nm, 1, &p2[0], 1);
+    nm_expect_lane(&nm, 2, &p2[1], 1);
+    fx->setParameter(fx, param("pattern"), 0);
+    nm_expect_lane(&nm, 1, &p1[0], 1);
+    nm_expect_lane(&nm, 2, &p1[1], 1);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    nm_expect_lane(&nm, 1, &p2[0], 1);
+    nm_expect_lane(&nm, 2, &p2[1], 1);
+
+    /* The MPC sees the new plugin track before its Main clip receives the bassline. */
+    pthread_mutex_lock(&nm.mu);
+    nm.tracks[3] = (MockMpcTrack){ 3, "plugin", "Bassline", "Mini D" };
+    nm.track_count++;
+    nm.rev++;
+    pthread_mutex_unlock(&nm.mu);
+    wait_display(fx, "head_3", "Bassline PLG");
+    CHECK(nm_wait_set_len(&nm, 3, 1, 3840));
+    pthread_mutex_lock(&nm.mu);
+    memcpy(nm.col_notes[3], bass, sizeof bass);
+    nm.col_count[3] = 2;
+    nm.rev++;
+    pthread_mutex_unlock(&nm.mu);
+    wait_display(fx, "cell_19", " C2  089  +P");
+
+    for (int pass = 0; pass < 3; ++pass) {
+        fx->setParameter(fx, param("pattern"), 0);
+        nm_expect_lane(&nm, 1, &p1[0], 1);
+        nm_expect_lane(&nm, 2, &p1[1], 1);
+        nm_expect_lane(&nm, 3, NULL, 0);
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        nm_expect_lane(&nm, 1, &p2[0], 1);
+        nm_expect_lane(&nm, 2, &p2[1], 1);
+        nm_expect_lane(&nm, 3, bass, 2);
+    }
+
+    /* Add two more tracks in P1. One already contains notes beyond P1's default loop. */
+    fx->setParameter(fx, param("pattern"), 0);
+    nm_expect_lane(&nm, 3, NULL, 0);
+    pthread_mutex_lock(&nm.mu);
+    nm.tracks[4] = (MockMpcTrack){ 4, "plugin", "Long Synth", "Hype" };
+    nm.tracks[5] = (MockMpcTrack){ 5, "keygroup", "Keys", "" };
+    nm.col_len_ticks[4] = 7680;
+    nm.col_notes[4][0] = long_synth;
+    nm.col_count[4] = 1;
+    nm.track_count += 2;
+    nm.rev++;
+    pthread_mutex_unlock(&nm.mu);
+    wait_display(fx, "head_5", "Keys KEY");
+    fx->setParameter(fx, param("head_4"), 1);
+    wait_display(fx, "length", "32");
+    CHECK(nm_wait_set_len(&nm, 5, 1, 3840));
+
+    /* Undo reverts a switch-written clip while the new Keys track receives a note. */
+    pthread_mutex_lock(&nm.mu);
+    nm.col_notes[1][0] = p2[0];
+    nm.col_notes[5][0] = keys[0];
+    nm.col_count[5] = 1;
+    nm.rev++;
+    pthread_mutex_unlock(&nm.mu);
+    wait_display(fx, "port_status", "MPC UNDO/EXT - SLOT KEPT");
+    wait_display(fx, "cell_5", " D3  093");
+    fx->setParameter(fx, param("cell_13"), 1);
+    input(fx, 0x90, 65, 97);
+    nm_expect_lane(&nm, 5, keys, 2);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    nm_expect_lane(&nm, 3, bass, 2);
+    nm_expect_lane(&nm, 4, NULL, 0);
+    nm_expect_lane(&nm, 5, NULL, 0);
+    fx->setParameter(fx, param("pattern"), 0);
+    nm_expect_lane(&nm, 1, &p1[0], 1);
+    nm_expect_lane(&nm, 4, &long_synth, 1);
+    nm_expect_lane(&nm, 5, keys, 2);
+
+    /* Save with P1 active so the P2 bassline must come from the saved bank. */
+    void *chunk = NULL;
+    intptr_t size = fx->dispatcher(fx, 23, 0, 0, &chunk, 0);
+    CHECK(size > 0 && !memcmp((const char *)chunk + 16, "TBF:", 4) && strstr(chunk, "|NB1:"));
+    char *saved = strdup(chunk); CHECK(saved);
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+    fx = VSTPluginMain(master); CHECK(fx);
+    CHECK(fx->dispatcher(fx, 24, 0, size, saved, 0));
+    free(saved);
+    wait_display(fx, "port_status", "Drums [DRM] [P1]");
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    nm_expect_lane(&nm, 1, &p2[0], 1);
+    nm_expect_lane(&nm, 2, &p2[1], 1);
+    nm_expect_lane(&nm, 3, bass, 2);
+    fx->setParameter(fx, param("pattern"), 0);
+    nm_expect_lane(&nm, 1, &p1[0], 1);
+    nm_expect_lane(&nm, 2, &p1[1], 1);
+    nm_expect_lane(&nm, 3, NULL, 0);
+    nm_expect_lane(&nm, 4, &long_synth, 1);
+    nm_expect_lane(&nm, 5, keys, 2);
+
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+    atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+    pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+    pthread_mutex_destroy(&nm.mu);
+}
+
 int main(void) {
     void *fake = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
     CHECK(fake != NULL);
@@ -2399,6 +2553,8 @@ int main(void) {
         pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
         pthread_mutex_destroy(&nm.mu);
     }
+
+    test_native_added_tracks();
 
     /* Pass 2 P1(b): SELECT is a latched toggle on press edge; release does not clear it,
      * host automation echoes do not self-cancel it, and a second press exits and clears. */

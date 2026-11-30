@@ -88,6 +88,8 @@ A small optional Mac helper in `mac_keyboard/` can type into the grid through MP
 - A firmware update that changes `/usr/bin/MPC` stops the bridge from arming (GNU Build ID + hook prologue gate) until a matching profile is added; TrackBoy stays in MIDI mode.
 - The bridge must be installed separately so it loads when the MPC app starts.
 - In native mode, audio tracks and TrackBoy's own host track are skipped.
+- After a native pattern switch, MPC Undo can revert live Main clips or track loop lengths. TrackBoy keeps the bank copies of the tracks the switch rewrote. Switch away and back to write the saved pattern to Main again. The Grid's Undo and Redo buttons direct you to MPC Undo in native mode.
+- Native pattern switches write to Main as the bridge processes each track. For a predictable change, switch patterns with the MPC transport stopped.
 - A MIDI destination can show as OFF if the device is missing or ambiguous. Stop playback when connecting or disconnecting devices.
 
 ## Credits

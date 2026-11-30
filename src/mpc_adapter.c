@@ -143,10 +143,9 @@ typedef struct {
     int native_bank_restored;
     uint32_t native_bank_epoch;
     char native_bank_project[48];
-    int native_switch_guard;
+    uint32_t native_switch_cols; /* columns written by the last switch, until edited in TrackBoy */
     int native_skip_capture;
     int native_saved_slot;
-    uint32_t native_switch_rev;
     int midi_mode;
     TbViewStore view_store;
     TbProjectView view;
@@ -617,20 +616,32 @@ static int native_slot_lane_idx(const NativePatternSlot *ns, uint32_t mpc_col) {
     return -1;
 }
 
+static uint32_t native_col_bit(uint32_t col) {
+    return col < 32u ? UINT32_C(1) << col : 0;
+}
+
 static void native_capture_slot(Adapter *s, int slot) {
     if (!s->mpc_snap.connected || s->native_skip_capture || slot < 0 || slot >= TB_PATTERNS) return;
     NativePatternSlot *ns = &s->native_slots[slot];
     uint32_t count = s->mpc_snap.lane_count;
+    uint32_t seen_cols = 0;
     for (uint32_t t = 0; t < count; ++t) {
         const TbMpcLane *live = &s->mpc_snap.lane[t];
         TbMpcLane *out = &s->scratch_lanes[t];
-        if (native_lane_editable(s, live, 0)) {
+        uint32_t col = live->valid ? native_col_bit(live->mpc_col) : 0;
+        seen_cols |= col;
+        if (!(s->native_switch_cols & col) && native_lane_editable(s, live, 0)) {
             if (!native_get_clean_lane(s, (int)t, out)) *out = *live;
             if (!out->view_only) continue;
         }
         int saved = live->valid ? native_slot_lane_idx(ns, live->mpc_col) : -1;
         if (saved >= 0) *out = ns->lane[saved];
         else out->valid = 0;
+    }
+    uint32_t missing = s->native_switch_cols & ~seen_cols;
+    for (int t = 0; missing && t < TB_MPC_EXT_MAX_COLS && count < TB_MPC_EXT_MAX_COLS; ++t) {
+        const TbMpcLane *saved = &ns->lane[t];
+        if (saved->valid && (missing & native_col_bit(saved->mpc_col))) s->scratch_lanes[count++] = *saved;
     }
     memcpy(ns->lane, s->scratch_lanes, count * sizeof ns->lane[0]);
     for (uint32_t t = count; t < TB_MPC_EXT_MAX_COLS; ++t) ns->lane[t].valid = 0;
@@ -639,7 +650,8 @@ static void native_capture_slot(Adapter *s, int slot) {
 }
 
 static void native_mark_edited(Adapter *s, int track) {
-    s->native_switch_guard = 0;
+    if (track >= 0 && (uint32_t)track < s->mpc_snap.lane_count)
+        s->native_switch_cols &= ~native_col_bit(s->mpc_snap.lane[track].mpc_col);
     s->native_bank_restored = 0;
     int slot = s->engine.active_slot;
     if (!s->native_skip_capture) {
@@ -712,12 +724,12 @@ static const TbMpcLane *native_snap_lane(const TbMpcExtSnap *snap, uint32_t mpc_
     return NULL;
 }
 
-/* Compare all lanes present in `a` against `b` matched by mpc_col; returns 1 if
- * an existing lane disappeared or an editable lane changed. */
-static int native_existing_lanes_differ(const TbMpcExtSnap *a, const TbMpcExtSnap *b) {
+/* Detect a rejected or externally reverted write on a switch-written column. */
+static int native_switch_lanes_differ(const TbMpcExtSnap *a, const TbMpcExtSnap *b, uint32_t cols) {
+    if (!cols) return 0;
     for (uint32_t i = 0; i < a->lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
         const TbMpcLane *la = &a->lane[i];
-        if (!la->valid) continue;
+        if (!la->valid || !(cols & native_col_bit(la->mpc_col))) continue;
         const TbMpcLane *lb = native_snap_lane(b, la->mpc_col);
         if (!lb || (!la->view_only && !lb->view_only && !native_lane_equal(la, lb))) return 1;
     }
@@ -773,27 +785,23 @@ static int sync_mpc_ext(Adapter *s) {
             int context_reset = (!was_connected ||
                                  fresh->epoch != s->mpc_last_epoch ||
                                  fresh->row != s->mpc_last_row);
-            int skip_capture = s->native_skip_capture;
             if (project_changed) {
                 if (s->view_loaded) native_persist_view(s);
+                s->native_switch_cols = 0;
                 if (s->native_bank_restored) {
                     /* setChunk can precede the bridge seeing the new project. */
                     if (s->native_bank_valid) s->native_bank_restored = 0;
                     s->native_bank_valid = 1;
                     s->native_bank_epoch = fresh->epoch;
                     snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh->project_name);
-                    s->native_switch_guard = 0;
                     s->native_skip_capture = 1;
-                    skip_capture = 1;
                 } else {
                     memset(s->native_slots, 0, sizeof s->native_slots);
                     s->native_bank_valid = 1;
                     s->native_bank_epoch = fresh->epoch;
                     snprintf(s->native_bank_project, sizeof s->native_bank_project, "%s", fresh->project_name);
-                    s->native_switch_guard = 0;
                     s->native_skip_capture = 0;
                     s->native_saved_slot = -1;
-                    skip_capture = 0;
                 }
                 s->cursor_mpc_col = -1;
                 s->native_sel_col = 0;
@@ -802,36 +810,26 @@ static int sync_mpc_ext(Adapter *s) {
                        s->engine.active_slot != s->native_saved_slot &&
                        s->native_slots[s->engine.active_slot].initialized) {
                 s->native_skip_capture = 1;
-                skip_capture = 1;
-            } else if (s->native_switch_guard == 1 ||
-                       (s->native_switch_guard == 2 && fresh->rev != s->native_switch_rev)) {
-                s->native_switch_rev = fresh->rev;
-                s->native_switch_guard = 2;
-                if (native_existing_lanes_differ(&s->mpc_snap, fresh)) {
-                    s->native_skip_capture = 1;
-                    skip_capture = 1;
-                    s->clipboard_notice = 10;
-                    s->clipboard_notice_frames = 88200;
-                }
+            } else if (native_switch_lanes_differ(&s->mpc_snap, fresh, s->native_switch_cols)) {
+                s->clipboard_notice = 10;
+                s->clipboard_notice_frames = 88200;
             }
-            /* New track appearing mid-session: bind it to the active slot's loop length
-             * with a single SET_LEN so it doesn't follow the MPC sequence length. */
-            if (!project_changed && !skip_capture && was_connected) {
+            /* Give a new empty track the slot's default loop. A populated clip
+             * already has an extent, which must survive the next pattern push. */
+            if (!project_changed && !s->native_skip_capture && was_connected) {
                 NativePatternSlot *cur_slot = &s->native_slots[s->engine.active_slot];
                 if (cur_slot->initialized) {
                     uint8_t def_len = native_slot_default_len(cur_slot, s->cursor_mpc_col);
-                    int queued_new = 0;
                     for (uint32_t i = 0; i < fresh->lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
                         TbMpcLane *nl = &fresh->lane[i];
-                        if (!native_lane_editable(s, nl, 0) || native_slot_lane_idx(cur_slot, nl->mpc_col) >= 0) continue;
+                        if (!native_lane_editable(s, nl, 0) || nl->note_count ||
+                            native_slot_lane_idx(cur_slot, nl->mpc_col) >= 0) continue;
                         if (native_snap_lane(&s->mpc_snap, nl->mpc_col)) continue;
-                        (void)tb_mpc_ext_queue_set_len(&s->mpc_ext, nl->mpc_col, 0u,
-                                                       fresh->epoch, (int64_t)def_len * 240);
+                        if (!tb_mpc_ext_queue_set_len(&s->mpc_ext, nl->mpc_col, 0u,
+                                                       fresh->epoch, (int64_t)def_len * 240)) continue;
                         nl->length = def_len;
                         nl->follows_sequence = 0;
-                        queued_new = 1;
                     }
-                    if (queued_new && s->native_switch_guard == 2) s->native_switch_guard = 1;
                 }
             }
             if (project_changed || !s->view_loaded) {
@@ -854,12 +852,9 @@ static int sync_mpc_ext(Adapter *s) {
                 TbAdapterCtx ctx = adapter_ctx(s);
                 s->ext_ui_hooks->on_native_sync(s->ext_ui, &ctx, context_reset);
             }
-            if (!skip_capture) native_capture_slot(s, s->engine.active_slot);
+            native_capture_slot(s, s->engine.active_slot);
             s->changed |= CHANGED_ALL;
         }
-    } else if (s->native_switch_guard == 1 && s->mpc_snap.connected) {
-        s->native_switch_rev = s->mpc_snap.rev;
-        s->native_switch_guard = 2;
     }
     update_bridge_banner(s);
     return s->mpc_snap.connected != 0;
@@ -1251,6 +1246,7 @@ static void native_push_slot(Adapter *s, int slot) {
     const NativePatternSlot *dst = &s->native_slots[slot];
     uint8_t slot_def_len = native_slot_default_len(dst, s->cursor_mpc_col);
     TbMpcRawNote *raw = s->scratch_raw;
+    uint32_t switched_cols = 0;
     for (uint32_t t = 0; t < s->mpc_snap.lane_count; ++t) {
         TbMpcLane *live = &s->mpc_snap.lane[t];
         if (!native_lane_editable(s, live, 0)) continue;
@@ -1275,7 +1271,9 @@ static void native_push_slot(Adapter *s, int slot) {
         uint32_t cnt = native_lane_to_raw(live, raw, TB_MPC_EXT_MAX_NOTES);
         (void)tb_mpc_ext_queue_replace_clip(&s->mpc_ext, live->mpc_col, 0u,
                                             s->mpc_snap.epoch, 0, (int64_t)TB_MPC_EXT_MAX_STEPS * 240, raw, cnt);
+        switched_cols |= native_col_bit(live->mpc_col);
     }
+    s->native_switch_cols = 0;
     s->native_skip_capture = 0;
     s->native_bank_restored = 0;
     if (s->ext_ui_hooks && s->ext_ui_hooks->on_native_sync) {
@@ -1283,7 +1281,7 @@ static void native_push_slot(Adapter *s, int slot) {
         s->ext_ui_hooks->on_native_sync(s->ext_ui, &ctx, 1);
     }
     native_capture_slot(s, slot);
-    s->native_switch_guard = 1;
+    s->native_switch_cols = switched_cols;
     s->changed |= CHANGED_ALL;
 }
 
@@ -2986,7 +2984,7 @@ static void set_param(void *inst, const char *key, const char *val) {
                 s->native_bank_restored = 1;
                 s->native_skip_capture = 1;
                 s->native_saved_slot = e->active_slot;
-                s->native_switch_guard = 0;
+                s->native_switch_cols = 0;
                 if (s->mpc_snap.connected) {
                     s->native_bank_valid = 1;
                     s->native_bank_epoch = s->mpc_snap.epoch;
