@@ -1,0 +1,10 @@
+[
+  {
+    "id": "trackboy",
+    "version": "1.0.1",
+    "device": "MPC One",
+    "firmware": "3.10.1.12",
+    "date": "2026-12-01",
+    "notes": "Gen1 only. Firmware build 3.10.1.12, Build ID 851d050eb03ce0b8663aaa572b2599813cbf53d4. Asset TrackBoy-1.0.1-mpc-armv7.zip sha256 0dbd962c722a61cf3ba352be813b39b12d1b0fb71e032ffc3c0cd1cd76cf13bc (VST/trackboy-arm32.so md5 85be7ce395c6f16b62217ca087a90065). Tested by Stampman3000 on an MPC One: MIDI fallback and native Clip Bridge mode, including queued pattern switches and save/reload of native pattern banks. aarch64/Gen2 zip packaged, not tested on hardware. Optional mpc-clip-bridge is a separate addin."
+  }
+]

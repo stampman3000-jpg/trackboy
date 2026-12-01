@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 VERSION="${VERSION:-1.0.1}"
 OUT_DIR="${OUT_DIR:-$root/dist}"
-BRIDGE_DIR="${MPC_CLIP_BRIDGE:-$HOME/projects/mpc-clip-bridge}"
+BRIDGE_DIR="${MPC_CLIP_BRIDGE:-$HOME/projects/mpc-clip-bridge-public}"
 
 if [ -z "${MPC_VST:-}" ]; then
     for cand in "$root/../../mpc-vst-plugins" "/tmp/open-mpc-vst-plugins" "$HOME/projects/mpc-vst-plugins"; do

@@ -15,7 +15,7 @@ Concise technical notes for future sessions maintaining the public Grid build of
 ## SDK and Builds
 - **Pinned Open MPC VST SDK:** Clone `open-mpc/mpc-vst-plugins` at commit `a409770a3b61402877ca384c97c40934104be2fe` (cached at `/tmp/open-mpc-vst-plugins`) and pass `MPC_VST=/tmp/open-mpc-vst-plugins`. Do NOT use older mirrors incompatible with `mpc/vst2-loop.patch`.
 - `./mpc/build.sh` copies the VST2 wrapper into `mpc/build/` and applies `mpc/vst2-loop.patch` there; it does not modify the SDK checkout.
-- The combined release zip (VST2 + armhf/aarch64 clip-bridge) is built with `./mpc/package_release.sh`. Set `MPC_CLIP_BRIDGE` if the addin checkout is not at `~/projects/mpc-clip-bridge`. `python3 mpc/stage.py --no-bridge` stages the plugin only.
+- The combined release zip (VST2 + armhf/aarch64 clip-bridge) is built with `./mpc/package_release.sh`. Set `MPC_CLIP_BRIDGE` if the addin checkout is not at `~/projects/mpc-clip-bridge-public`. Do not point it at the private lab checkout. `python3 mpc/stage.py --no-bridge` stages the plugin only.
 
 ## Standard Verification Commands
 ```sh
@@ -31,7 +31,7 @@ python3 tests/test_skin.py
 python3 mpc/stage.py
 
 # 4. Combined release zip (plugin + clip-bridge)
-MPC_VST=/tmp/open-mpc-vst-plugins MPC_CLIP_BRIDGE=~/projects/mpc-clip-bridge ./mpc/package_release.sh
+MPC_VST=/tmp/open-mpc-vst-plugins MPC_CLIP_BRIDGE=~/projects/mpc-clip-bridge-public ./mpc/package_release.sh
 ```
 
 ## Skin & Packaging Gotchas

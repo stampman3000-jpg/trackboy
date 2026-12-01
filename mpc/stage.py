@@ -158,8 +158,8 @@ def find_bridge_dir(cli_path):
     if os.environ.get("MPC_CLIP_BRIDGE"):
         candidates.append(Path(os.environ["MPC_CLIP_BRIDGE"]))
     candidates.extend([
-        ROOT.parent.parent / "mpc-clip-bridge",
-        Path.home() / "projects" / "mpc-clip-bridge",
+        ROOT.parent.parent / "mpc-clip-bridge-public",
+        Path.home() / "projects" / "mpc-clip-bridge-public",
     ])
     for cand in candidates:
         if (cand / "packaging" / "install.sh").is_file():
