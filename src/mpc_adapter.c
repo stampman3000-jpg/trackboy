@@ -2993,7 +2993,12 @@ static void set_param(void *inst, const char *key, const char *val) {
                     s->native_bank_valid = 0;
                 }
             } else {
+                memset(s->native_slots, 0, sizeof s->native_slots);
                 s->native_bank_restored = 0;
+                s->native_skip_capture = 0;
+                s->native_switch_cols = 0;
+                s->native_saved_slot = -1;
+                if (s->mpc_snap.connected) native_capture_slot(s, e->active_slot);
             }
             (void)sync_mpc_ext(s);
             s->changed |= CHANGED_ALL;

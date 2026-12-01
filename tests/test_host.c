@@ -2918,7 +2918,23 @@ int main(void) {
         CHECK(nm->set_len_calls[1] == sl1_before && nm->set_len_calls[2] == sl2_before);
         pthread_mutex_unlock(&nm->mu);
 
-        /* 5. A pre-NB1, pattern-1-only save round-trips byte for byte. */
+        /* 5. A pre-NB1, pattern-1-only save round-trips byte for byte, and loading it
+         * onto an active multi-pattern instance on the same epoch clears stale slots 2-8. */
+        {
+            intptr_t p1_len = (intptr_t)strlen(p1_only) + 1;
+            CHECK(fx->dispatcher(fx, 24, 0, p1_len, p1_only, 0));
+            CHECK((int)(fx->getParameter(fx, param("pattern")) * 7.0f + 0.5f) == 0);
+            CHECK(fx->dispatcher(fx, 23, 0, 0, &chunk, 0) > 0);
+            CHECK(!strstr((const char *)chunk, "|NB1:"));
+            uint32_t r0 = nm_rev(nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(nm, r0 + 2));
+            struct timespec ts = { 0, 120000000L };
+            nanosleep(&ts, NULL);
+            pthread_mutex_lock(&nm->mu);
+            CHECK(nm->col_count[1] == 0 && nm->col_count[2] == 0);
+            pthread_mutex_unlock(&nm->mu);
+        }
         fx->dispatcher(fx, 1, 0, 0, NULL, 0);
         fx = VSTPluginMain(master); CHECK(fx);
         intptr_t p1_len = (intptr_t)strlen(p1_only) + 1;
