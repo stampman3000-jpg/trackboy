@@ -4,6 +4,10 @@ TrackBoy is a tracker-style sequencer plugin for Akai MPC, running on MPC OS 3.1
 
 On its own it sequences over MIDI. With the optional `mpc-clip-bridge` addin it can also read and write MPC sequence clips natively, using the MPC's own undo.
 
+## Demo
+
+[![TrackBoy demo](https://img.youtube.com/vi/gORNSxW_34A/hqdefault.jpg)](https://youtu.be/gORNSxW_34A)
+
 ## Features
 
 - A tracker-style step grid with step and track popups, copy/paste, and undo/redo
