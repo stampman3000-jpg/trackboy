@@ -145,6 +145,7 @@ typedef struct {
     uint32_t set_len_calls[16];
     int64_t last_set_len[16];
     uint32_t replace_calls[16];
+    uint64_t replace_last_ns[16];
     int reject_next_replace;
     int drop_hellos;
     int offline;
@@ -155,6 +156,12 @@ typedef struct {
     int col_count[10];
     char path[96];
 } NativeMock;
+
+static uint64_t host_mono_ns(void) {
+    struct timespec ts = { 0 };
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
 
 static int nm_send_all(int fd, const char *s) {
     size_t len = strlen(s), off = 0;
@@ -288,7 +295,10 @@ static void *native_mock_main(void *arg) {
             } else if (!strncmp(line, "REPLACE ", 8)) {
                 unsigned col = 0, row = 0; int nf = -1, cnt = 0; long long t0 = 0, t1 = 0;
                 sscanf(line + 8, "%u %u %d %lld %lld %d", &col, &row, &nf, &t0, &t1, &cnt);
-                if (col < 16) m->replace_calls[col]++;
+                if (col < 16) {
+                    m->replace_calls[col]++;
+                    m->replace_last_ns[col] = host_mono_ns();
+                }
                 if (m->reject_next_replace) {
                     m->reject_next_replace = 0;
                     pthread_mutex_unlock(&m->mu);
@@ -564,6 +574,351 @@ static void test_native_added_tracks(void) {
     atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
     pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
     pthread_mutex_destroy(&nm.mu);
+}
+
+static void test_pattern_queue_loop(void) {
+    const TimeInfo saved_ti = time_info;
+    const MockMpcNote p1_d = { 0, 240, 36, 110, 100 };
+    const MockMpcNote p1_s = { 240, 240, 60, 100, 100 };
+    const MockMpcNote p1_late = { 480, 240, 38, 105, 100 };
+    const MockMpcNote p2_d = { 0, 240, 42, 95, 100 };
+    const MockMpcNote p2_s = { 0, 240, 64, 92, 100 };
+    const MockMpcNote p3_d = { 0, 240, 46, 88, 100 };
+    const MockMpcNote p3_s = { 0, 240, 67, 99, 100 };
+    const MockMpcNote added_notes[] = { { 0, 240, 50, 96, 100 }, { 240, 240, 55, 91, 100 } };
+    const MockMpcNote vo_note = { 0, 240, 72, 100, 100 };
+
+    NativeMock nm = { 0 };
+    pthread_mutex_init(&nm.mu, NULL);
+    nm.rev = 1; nm.epoch = 30; nm.len_ticks = 3840; nm.multi_col = 1; nm.report_loop_len = 1;
+    nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+    nm.tracks[1] = (MockMpcTrack){ 1, "drum", "Drums", "" };
+    nm.tracks[2] = (MockMpcTrack){ 2, "keygroup", "Synth", "" };
+    nm.tracks[3] = (MockMpcTrack){ 3, "keygroup", "LongVO", "" };
+    nm.track_count = 4;
+    nm.col_len_ticks[1] = 3840; nm.col_notes[1][0] = p1_d; nm.col_count[1] = 1;
+    nm.col_len_ticks[2] = 3840; nm.col_notes[2][0] = p1_s; nm.col_count[2] = 1;
+    nm.col_len_ticks[3] = 16 * 3840; nm.col_notes[3][0] = vo_note; nm.col_count[3] = 1; /* view-only */
+
+    snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_queue_loop_%d.sock", (int)getpid());
+    unlink(nm.path);
+    nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+    struct sockaddr_un sa = { 0 };
+    sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+    CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+    struct timeval tv = { 0, 50000 };
+    setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+    setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+    /* Start stopped so we can seed P1, P2, P3 immediately. */
+    time_info.sampleRate = 44100;
+    time_info.tempo = 90;
+    time_info.ppqPos = 0;
+    time_info.cycleStartPos = 0;
+    time_info.cycleEndPos = 16;
+    time_info.barStartPos = 0;
+    time_info.numerator = 4;
+    time_info.denominator = 4;
+    time_info.flags = (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13); /* stopped, cycle valid */
+
+    AEffect *fx = VSTPluginMain(master); CHECK(fx);
+    char text[64];
+    wait_display(fx, "port_status", "Drums [DRM] [P1]");
+    fx->setParameter(fx, param("advance"), 0);
+
+    /* Stopped switch is immediate: seed P2 and P3, then return to P1. */
+    uint32_t r0 = nm_rev(&nm);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+    display(fx, "pattern", text); CHECK(!strcmp(text, "2 / 8"));
+    fx->setParameter(fx, param("head_1"), 1); fx->setParameter(fx, param("cell_1"), 1);
+    input(fx, 0x90, 42, 95);
+    fx->setParameter(fx, param("head_2"), 1); fx->setParameter(fx, param("cell_2"), 1);
+    input(fx, 0x90, 64, 92);
+    nm_expect_lane(&nm, 1, &p2_d, 1);
+    nm_expect_lane(&nm, 2, &p2_s, 1);
+
+    r0 = nm_rev(&nm);
+    fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+    CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+    display(fx, "pattern", text); CHECK(!strcmp(text, "3 / 8"));
+    fx->setParameter(fx, param("head_1"), 1); fx->setParameter(fx, param("cell_1"), 1);
+    input(fx, 0x90, 46, 88);
+    fx->setParameter(fx, param("head_2"), 1); fx->setParameter(fx, param("cell_2"), 1);
+    input(fx, 0x90, 67, 99);
+    nm_expect_lane(&nm, 1, &p3_d, 1);
+    nm_expect_lane(&nm, 2, &p3_s, 1);
+
+    r0 = nm_rev(&nm);
+    fx->setParameter(fx, param("pattern"), 0.0f);
+    CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+    nm_expect_lane(&nm, 1, &p1_d, 1);
+    nm_expect_lane(&nm, 2, &p1_s, 1);
+    fx->setParameter(fx, param("head_1"), 1);
+    wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+    /* 1. Playing at 90 BPM and 140 BPM: press early (0.5), mid (8.0), late (15.5).
+     *    Verify zero REPLACE/SET_LEN before wrap, late edit captured on outgoing slot,
+     *    and measure wrap-to-REPLACE arrival time. */
+    const double bpms[2] = { 90.0, 140.0 };
+    const double press_ppqs[3] = { 0.5, 8.0, 15.5 };
+    for (int bi = 0; bi < 2; ++bi) {
+        time_info.tempo = bpms[bi];
+        time_info.flags = (1 << 1) | (1 << 2) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13);
+        for (int pi = 0; pi < 3; ++pi) {
+            /* Start on P1, play up to press_ppqs[pi]. */
+            time_info.ppqPos = 0.0;
+            process(fx);
+            play_to_ppq(fx, press_ppqs[pi]);
+
+            pthread_mutex_lock(&nm.mu);
+            uint32_t rep1_0 = nm.replace_calls[1], rep2_0 = nm.replace_calls[2];
+            uint32_t sl1_0 = nm.set_len_calls[1], sl2_0 = nm.set_len_calls[2];
+            pthread_mutex_unlock(&nm.mu);
+
+            /* Queue P2 while playing. */
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 2"));
+            display(fx, "port_status", text); CHECK(strstr(text, "[P1>P2]") != NULL);
+
+            /* Play to just before wrap (15.98): still P1, zero REPLACE/SET_LEN for P2! */
+            play_to_ppq(fx, 15.98);
+            /* On first pass, make a late edit on outgoing P1 at step 2 (tick 480) while P2 is queued. */
+            if (bi == 0 && pi == 0) {
+                fx->setParameter(fx, param("head_1"), 1);
+                fx->setParameter(fx, param("cell_17"), 1); /* row 3 = step 2 */
+                input(fx, 0x90, 38, 105);
+                {
+                    const MockMpcNote p1_edited[2] = { p1_d, p1_late };
+                    nm_expect_lane(&nm, 1, p1_edited, 2);
+                }
+                pthread_mutex_lock(&nm.mu);
+                rep1_0 = nm.replace_calls[1];
+                pthread_mutex_unlock(&nm.mu);
+            }
+            {
+                struct timespec ts = { 0, 40000000L };
+                nanosleep(&ts, NULL);
+            }
+            pthread_mutex_lock(&nm.mu);
+            CHECK(nm.replace_calls[1] == rep1_0 && nm.replace_calls[2] == rep2_0);
+            CHECK(nm.set_len_calls[1] == sl1_0 && nm.set_len_calls[2] == sl2_0);
+            pthread_mutex_unlock(&nm.mu);
+
+            /* Step across the wrap at 16.0 -> 0.0 and measure arrival. */
+            uint64_t wrap_ns = host_mono_ns();
+            time_info.ppqPos = 15.999;
+            process(fx);
+            time_info.ppqPos = 0.0;
+            process(fx);
+            nm_expect_lane(&nm, 1, &p2_d, 1);
+            nm_expect_lane(&nm, 2, &p2_s, 1);
+            display(fx, "pattern", text); CHECK(!strcmp(text, "2 / 8"));
+            display(fx, "port_status", text); CHECK(strstr(text, "[P2]") != NULL);
+
+            if (pi == 0) {
+                pthread_mutex_lock(&nm.mu);
+                double d1_us = (double)(nm.replace_last_ns[1] - wrap_ns) / 1000.0;
+                double d2_us = (double)(nm.replace_last_ns[2] - wrap_ns) / 1000.0;
+                pthread_mutex_unlock(&nm.mu);
+                printf("  queue-loop %g BPM: wrap->REPLACE col1=%.1f us, col2=%.1f us\n",
+                       bpms[bi], d1_us, d2_us);
+            }
+
+            /* Queue back to P1 and wrap -> verify outgoing P1 kept late edit (on bi==0,pi==0). */
+            fx->setParameter(fx, param("pattern"), 0.0f);
+            display(fx, "pattern", text); CHECK(!strcmp(text, "2 > 1"));
+            play_to_ppq(fx, 15.98);
+            time_info.ppqPos = 15.999; process(fx);
+            time_info.ppqPos = 0.0; process(fx);
+            if (bi == 0 && pi == 0) {
+                const MockMpcNote p1_edited[2] = { p1_d, p1_late };
+                nm_expect_lane(&nm, 1, p1_edited, 2);
+                /* Clear the late edit so subsequent iterations stay clean. */
+                fx->setParameter(fx, param("head_1"), 1);
+                fx->setParameter(fx, param("cell_17"), 1);
+                fx->setParameter(fx, param("clear"), 1);
+                nm_expect_lane(&nm, 1, &p1_d, 1);
+            } else {
+                nm_expect_lane(&nm, 1, &p1_d, 1);
+            }
+            nm_expect_lane(&nm, 2, &p1_s, 1);
+        }
+    }
+
+    /* 2. Press A (P2), then B (P3) before wrap (using pattern_next twice): only B applies, once. */
+    time_info.tempo = 120.0;
+    time_info.ppqPos = 2.0;
+    process(fx);
+    pthread_mutex_lock(&nm.mu);
+    uint32_t rep1_ab = nm.replace_calls[1], rep2_ab = nm.replace_calls[2];
+    pthread_mutex_unlock(&nm.mu);
+    fx->setParameter(fx, param("pattern_next"), 1.0f); /* P1 -> P2 queued */
+    fx->setParameter(fx, param("pattern_next"), 0.0f);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 2"));
+    {
+        struct timespec dts = { 0, 260000000L }; /* clear 250ms momentary debounce */
+        nanosleep(&dts, NULL);
+    }
+    fx->setParameter(fx, param("pattern_next"), 1.0f); /* P2 -> P3 queued */
+    fx->setParameter(fx, param("pattern_next"), 0.0f);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 3"));
+    play_to_ppq(fx, 15.98);
+    pthread_mutex_lock(&nm.mu);
+    CHECK(nm.replace_calls[1] == rep1_ab && nm.replace_calls[2] == rep2_ab);
+    pthread_mutex_unlock(&nm.mu);
+    time_info.ppqPos = 15.999; process(fx);
+    time_info.ppqPos = 0.0; process(fx);
+    nm_expect_lane(&nm, 1, &p3_d, 1);
+    nm_expect_lane(&nm, 2, &p3_s, 1);
+    {
+        struct timespec ts = { 0, 50000000L };
+        nanosleep(&ts, NULL);
+    }
+    pthread_mutex_lock(&nm.mu);
+    CHECK(nm.replace_calls[1] == rep1_ab + 1 && nm.replace_calls[2] == rep2_ab + 1);
+    pthread_mutex_unlock(&nm.mu);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "3 / 8"));
+
+    /* 3. Press A (P2), then press current (P3) again: cancelled, no push on wrap. */
+    time_info.ppqPos = 4.0; process(fx);
+    pthread_mutex_lock(&nm.mu);
+    uint32_t rep1_c = nm.replace_calls[1], rep2_c = nm.replace_calls[2];
+    pthread_mutex_unlock(&nm.mu);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f); /* queue P2 */
+    display(fx, "pattern", text); CHECK(!strcmp(text, "3 > 2"));
+    fx->setParameter(fx, param("pattern"), 2.0f / 7.0f); /* cancel back to P3 */
+    display(fx, "pattern", text); CHECK(!strcmp(text, "3 / 8"));
+    play_to_ppq(fx, 15.98);
+    time_info.ppqPos = 15.999; process(fx);
+    time_info.ppqPos = 0.0; process(fx);
+    {
+        struct timespec ts = { 0, 50000000L };
+        nanosleep(&ts, NULL);
+    }
+    pthread_mutex_lock(&nm.mu);
+    CHECK(nm.replace_calls[1] == rep1_c && nm.replace_calls[2] == rep2_c);
+    pthread_mutex_unlock(&nm.mu);
+
+    /* 4. Stop while a switch is pending: applies immediately on stop. */
+    time_info.ppqPos = 4.0; process(fx);
+    fx->setParameter(fx, param("pattern"), 0.0f); /* queue P1 while on P3 */
+    display(fx, "pattern", text); CHECK(!strcmp(text, "3 > 1"));
+    time_info.flags &= ~(1 << 1); /* stop transport */
+    process(fx);
+    nm_expect_lane(&nm, 1, &p1_d, 1);
+    nm_expect_lane(&nm, 2, &p1_s, 1);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 / 8"));
+
+    /* 5. Newly added plugin track + view-only track across queued switch away and back. */
+    time_info.flags |= (1 << 1); /* playing again */
+    time_info.ppqPos = 1.0; process(fx);
+    pthread_mutex_lock(&nm.mu);
+    nm.tracks[4] = (MockMpcTrack){ 4, "plugin", "Plugin 002", "Jura" };
+    nm.col_len_ticks[4] = 3840;
+    nm.col_notes[4][0] = added_notes[0];
+    nm.col_notes[4][1] = added_notes[1];
+    nm.col_count[4] = 2;
+    nm.track_count = 5;
+    nm.rev++;
+    pthread_mutex_unlock(&nm.mu);
+    wait_display(fx, "head_4", "Jura PLG");
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f); /* queue P2 */
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 2"));
+    play_to_ppq(fx, 15.98);
+    time_info.ppqPos = 15.999; process(fx);
+    time_info.ppqPos = 0.0; process(fx);
+    nm_expect_lane(&nm, 1, &p2_d, 1);
+    nm_expect_lane(&nm, 4, NULL, 0); /* fresh in P2 */
+    /* Switch back to P1 via wrap: added plugin track restores both notes; view-only col 3 untouched. */
+    fx->setParameter(fx, param("pattern"), 0.0f);
+    play_to_ppq(fx, 15.98);
+    time_info.ppqPos = 15.999; process(fx);
+    time_info.ppqPos = 0.0; process(fx);
+    nm_expect_lane(&nm, 1, &p1_d, 1);
+    nm_expect_lane(&nm, 4, added_notes, 2);
+    pthread_mutex_lock(&nm.mu);
+    CHECK(nm.replace_calls[3] == 0 && nm.set_len_calls[3] == 0);
+    CHECK(nm.col_count[3] == 1 && same_note(&nm.col_notes[3][0], &vo_note));
+    pthread_mutex_unlock(&nm.mu);
+
+    /* 6. Cycle locators invalid:
+     *    (a) bar_valid + meter valid -> waits until next bar boundary (beat 4.0).
+     *    (b) neither cycle nor bar/meter valid -> immediate fallback. */
+    time_info.flags = (1 << 1) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 13); /* no cycle flags */
+    time_info.barStartPos = 0.0; time_info.numerator = 4; time_info.denominator = 4;
+    time_info.ppqPos = 1.0; process(fx);
+    pthread_mutex_lock(&nm.mu);
+    uint32_t rep1_bar = nm.replace_calls[1];
+    pthread_mutex_unlock(&nm.mu);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 2"));
+    play_to_ppq(fx, 3.95);
+    pthread_mutex_lock(&nm.mu);
+    CHECK(nm.replace_calls[1] == rep1_bar);
+    pthread_mutex_unlock(&nm.mu);
+    time_info.ppqPos = 3.999; process(fx);
+    time_info.barStartPos = 4.0; time_info.ppqPos = 4.0; process(fx);
+    nm_expect_lane(&nm, 1, &p2_d, 1);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "2 / 8"));
+
+    /* (b) neither cycle nor bar/meter valid -> immediate switch. */
+    time_info.flags = (1 << 1) | (1 << 9) | (1 << 10);
+    time_info.ppqPos = 5.0; process(fx);
+    fx->setParameter(fx, param("pattern"), 0.0f);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 / 8"));
+    nm_expect_lane(&nm, 1, &p1_d, 1);
+
+    /* 7. Save/reload with a pending switch: discards pending on save, bank stays intact. */
+    time_info.flags = (1 << 1) | (1 << 2) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13);
+    time_info.ppqPos = 2.0; process(fx);
+    fx->setParameter(fx, param("pattern"), 2.0f / 7.0f); /* queue P3 while on P1 */
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 3"));
+    void *chunk = NULL;
+    intptr_t clen = fx->dispatcher(fx, 23, 0, 0, &chunk, 0);
+    CHECK(clen > 0 && clen < TB_STATE_CAP && strstr((const char *)chunk, "|NB1:") != NULL);
+    char saved_pending[TB_STATE_CAP];
+    memcpy(saved_pending, chunk, (size_t)clen); saved_pending[clen] = '\0';
+    /* Reload into fresh instance (stopped) -> starts on P1 (not P3), and P3 is still intact in bank! */
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+    time_info.flags &= ~(1 << 1);
+    fx = VSTPluginMain(master); CHECK(fx);
+    CHECK(fx->dispatcher(fx, 24, 0, clen, saved_pending, 0));
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 / 8"));
+    wait_display(fx, "port_status", "Drums [DRM] [P1]");
+    fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+    nm_expect_lane(&nm, 1, &p3_d, 1);
+    nm_expect_lane(&nm, 2, &p3_s, 1);
+
+    /* 8. MIDI mode queued switch on cycle wrap + cancel + stop-apply. */
+    fx->setParameter(fx, param("bridge_mode"), 1.0f);
+    fx->setParameter(fx, param("pattern"), 0.0f);
+    fx->setParameter(fx, param("advance"), 0);
+    fx->setParameter(fx, param("cell_1"), 1); input(fx, 0x90, 60, 100);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+    fx->setParameter(fx, param("cell_1"), 1); input(fx, 0x90, 67, 100);
+    fx->setParameter(fx, param("pattern"), 0.0f);
+    display(fx, "cell_1", text); CHECK(strstr(text, "C3") != NULL);
+
+    time_info.flags = (1 << 1) | (1 << 2) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13);
+    time_info.ppqPos = 0.0; process(fx);
+    play_to_ppq(fx, 2.0);
+    fx->setParameter(fx, param("pattern"), 1.0f / 7.0f); /* queue P2 in MIDI mode */
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 2"));
+    display(fx, "cell_1", text); CHECK(strstr(text, "C3") != NULL); /* still showing P1 */
+    play_to_ppq(fx, 15.98);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "1 > 2"));
+    time_info.ppqPos = 15.999; process(fx);
+    time_info.ppqPos = 0.0; process(fx);
+    display(fx, "pattern", text); CHECK(!strcmp(text, "2 / 8"));
+    display(fx, "cell_1", text); CHECK(strstr(text, "G3") != NULL); /* switched to P2 on wrap! */
+
+    fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+    atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+    pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+    pthread_mutex_destroy(&nm.mu);
+    time_info = saved_ti;
 }
 
 int main(void) {
@@ -2555,6 +2910,7 @@ int main(void) {
     }
 
     test_native_added_tracks();
+    test_pattern_queue_loop();
 
     /* Pass 2 P1(b): SELECT is a latched toggle on press edge; release does not clear it,
      * host automation echoes do not self-cancel it, and a second press exits and clears. */

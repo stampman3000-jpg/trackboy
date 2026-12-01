@@ -553,11 +553,12 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     return 1;
 }
 
-static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op) {
+static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op, const TbMpcRawNote *batch) {
     if (!ensure_connected(c)) return 0;
     if (op->kind == TB_MPC_OP_REPLACE_CLIP || op->kind == TB_MPC_OP_REPLACE_REGION) {
         char hdr[160], resp[256];
         uint32_t total = op->batch_count <= TB_MPC_EXT_MAX_NOTES ? op->batch_count : TB_MPC_EXT_MAX_NOTES;
+        if (total > 0 && !batch) return 0;
         /* Split >512-note writes client-side to respect bridge CB_MAX_BATCH_NOTES (512):
          * chunk 0 deletes [del_t0, del_t1) and writes up to 512 notes; subsequent chunks
          * use an empty delete window [0, 0) to append remaining notes. */
@@ -578,7 +579,7 @@ static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op) {
                 if (!ensure_connected(c)) return 0;
                 int ok = send_line(c->fd, hdr);
                 for (uint32_t i = 0; ok && i < chunk; ++i) {
-                    const TbMpcRawNote *a = &op->batch[off + i];
+                    const TbMpcRawNote *a = &batch[off + i];
                     char nl[96];
                     snprintf(nl, sizeof nl, "%u %" PRId64 " %u %" PRId64 " %u\n",
                              (unsigned)a->note, a->tick,
@@ -655,15 +656,21 @@ static int drain_write_queue(TbMpcExt *c, uint32_t *drained_seq) {
         pthread_mutex_lock(&c->q_lock);
         if (c->q_count > 0) {
             op = c->q[c->q_head];
-            c->q[c->q_head].batch = NULL;
             c->q_head = (c->q_head + 1u) % TB_MPC_EXT_WRITE_Q;
             c->q_count--;
+            if (op.batch_count > 0 && c->note_pool && c->write_scratch) {
+                uint32_t cnt = op.batch_count <= TB_MPC_EXT_MAX_NOTES ? op.batch_count : TB_MPC_EXT_MAX_NOTES;
+                for (uint32_t i = 0; i < cnt; ++i) {
+                    c->write_scratch[i] = c->note_pool[(op.pool_off + i) % TB_MPC_EXT_NOTE_POOL];
+                }
+                c->pool_head = (c->pool_head + op.batch_count) % TB_MPC_EXT_NOTE_POOL;
+                c->pool_used = c->pool_used >= op.batch_count ? c->pool_used - op.batch_count : 0;
+            }
             have = 1;
         }
         pthread_mutex_unlock(&c->q_lock);
         if (!have) break;
-        (void)exec_write_op(c, &op);
-        free(op.batch);
+        (void)exec_write_op(c, &op, op.batch_count > 0 ? c->write_scratch : NULL);
         if (drained_seq) *drained_seq = op.seq;
         executed++;
     }
@@ -754,6 +761,8 @@ void tb_mpc_ext_init(TbMpcExt *c) {
     c->fd = -1;
     c->poll_scratch = calloc(1, sizeof *c->poll_scratch);
     c->read_scratch = calloc(TB_MPC_EXT_MAX_NOTES, sizeof *c->read_scratch);
+    c->write_scratch = calloc(TB_MPC_EXT_MAX_NOTES, sizeof *c->write_scratch);
+    c->note_pool = calloc(TB_MPC_EXT_NOTE_POOL, sizeof *c->note_pool);
     pthread_mutex_init(&c->lock, NULL);
     pthread_mutex_init(&c->q_lock, NULL);
     pthread_cond_init(&c->wake_cond, NULL);
@@ -771,7 +780,7 @@ void tb_mpc_ext_init(TbMpcExt *c) {
 #endif
     snprintf(c->sock_path, sizeof c->sock_path, "%s", path);
 
-    if (!c->poll_scratch || !c->read_scratch) return;
+    if (!c->poll_scratch || !c->read_scratch || !c->write_scratch || !c->note_pool) return;
     atomic_store_explicit(&c->running, 1, memory_order_relaxed);
     pthread_attr_t attr;
     if (pthread_attr_init(&attr) == 0) {
@@ -794,18 +803,20 @@ void tb_mpc_ext_close(TbMpcExt *c) {
     }
     close_sock(c);
     pthread_mutex_lock(&c->q_lock);
-    while (c->q_count > 0) {
-        free(c->q[c->q_head].batch);
-        c->q[c->q_head].batch = NULL;
-        c->q_head = (c->q_head + 1u) % TB_MPC_EXT_WRITE_Q;
-        c->q_count--;
-    }
+    c->q_head = 0;
+    c->q_count = 0;
+    c->pool_head = 0;
+    c->pool_used = 0;
     atomic_store_explicit(&c->pending_writes, 0u, memory_order_relaxed);
     pthread_mutex_unlock(&c->q_lock);
     free(c->poll_scratch);
     free(c->read_scratch);
+    free(c->write_scratch);
+    free(c->note_pool);
     c->poll_scratch = NULL;
     c->read_scratch = NULL;
+    c->write_scratch = NULL;
+    c->note_pool = NULL;
     pthread_cond_destroy(&c->wake_cond);
     pthread_mutex_destroy(&c->q_lock);
     pthread_mutex_destroy(&c->lock);
@@ -901,36 +912,46 @@ static int queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t 
                               int64_t del_t0, int64_t del_t1,
                               const TbMpcRawNote *notes, uint32_t note_count, int region) {
     if (note_count > TB_MPC_EXT_MAX_NOTES) note_count = TB_MPC_EXT_MAX_NOTES;
-    TbMpcRawNote *copy = NULL;
-    if (note_count > 0 && notes) {
-        copy = malloc((size_t)note_count * sizeof *copy);
-        if (!copy) return 0;
-        memcpy(copy, notes, (size_t)note_count * sizeof *copy);
-    } else {
-        note_count = 0;
-    }
+    if (!notes) note_count = 0;
     int ok = 0;
     pthread_mutex_lock(&c->q_lock);
+    if (!c->note_pool) {
+        pthread_mutex_unlock(&c->q_lock);
+        return 0;
+    }
     /* Adjacent whole-clip updates may be combined; selection edits keep their
      * own undo and must not be crossed by a later coalesced update. */
     if (!region && c->q_count) {
         unsigned idx = (c->q_head + c->q_count - 1) % TB_MPC_EXT_WRITE_Q;
         TbMpcWriteOp *prev = &c->q[idx];
         if (prev->kind == TB_MPC_OP_REPLACE_CLIP && prev->col == col && prev->row == row) {
-            free(prev->batch);
-            prev->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
-            prev->if_epoch = if_epoch;
-            prev->del_t0 = del_t0;
-            prev->del_t1 = del_t1;
-            prev->batch = copy;
-            prev->batch_count = note_count;
-            pthread_cond_signal(&c->wake_cond);
-            pthread_mutex_unlock(&c->q_lock);
-            return 1;
+            uint32_t prev_cnt = prev->batch_count;
+            if (c->pool_used >= prev_cnt && c->pool_used - prev_cnt + note_count <= TB_MPC_EXT_NOTE_POOL) {
+                c->pool_used -= prev_cnt;
+                uint32_t tail_off = (c->pool_head + c->pool_used) % TB_MPC_EXT_NOTE_POOL;
+                for (uint32_t i = 0; i < note_count; ++i) {
+                    c->note_pool[(tail_off + i) % TB_MPC_EXT_NOTE_POOL] = notes[i];
+                }
+                c->pool_used += note_count;
+                prev->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
+                prev->if_epoch = if_epoch;
+                prev->del_t0 = del_t0;
+                prev->del_t1 = del_t1;
+                prev->pool_off = tail_off;
+                prev->batch_count = note_count;
+                pthread_cond_signal(&c->wake_cond);
+                pthread_mutex_unlock(&c->q_lock);
+                return 1;
+            }
         }
     }
-    if (c->q_count < TB_MPC_EXT_WRITE_Q) {
+    if (c->q_count < TB_MPC_EXT_WRITE_Q && c->pool_used + note_count <= TB_MPC_EXT_NOTE_POOL) {
         unsigned tail = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
+        uint32_t tail_off = (c->pool_head + c->pool_used) % TB_MPC_EXT_NOTE_POOL;
+        for (uint32_t i = 0; i < note_count; ++i) {
+            c->note_pool[(tail_off + i) % TB_MPC_EXT_NOTE_POOL] = notes[i];
+        }
+        c->pool_used += note_count;
         TbMpcWriteOp *op = &c->q[tail];
         memset(op, 0, sizeof *op);
         op->kind = region ? TB_MPC_OP_REPLACE_REGION : TB_MPC_OP_REPLACE_CLIP;
@@ -941,7 +962,7 @@ static int queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t 
         op->del_note = -1;
         op->del_t0 = del_t0;
         op->del_t1 = del_t1;
-        op->batch = copy;
+        op->pool_off = tail_off;
         op->batch_count = note_count;
         c->q_count++;
         atomic_fetch_add_explicit(&c->pending_writes, 1u, memory_order_release);
@@ -949,7 +970,6 @@ static int queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t 
         ok = 1;
     }
     pthread_mutex_unlock(&c->q_lock);
-    if (!ok) free(copy);
     return ok;
 }
 

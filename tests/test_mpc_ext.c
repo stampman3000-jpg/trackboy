@@ -535,21 +535,23 @@ static void test_euclid_overwrite_and_layer(void) {
 static void test_selection_queue_keeps_edits_separate(void) {
     TbMpcExt *c = calloc(1, sizeof *c);
     assert(c);
+    c->note_pool = calloc(TB_MPC_EXT_NOTE_POOL, sizeof *c->note_pool);
+    assert(c->note_pool);
     assert(!pthread_mutex_init(&c->q_lock, NULL));
     assert(!pthread_cond_init(&c->wake_cond, NULL));
     atomic_init(&c->pending_writes, 0);
     TbMpcRawNote note = { .tick = 0, .length = 240, .note = 60, .vel = 90, .prob = 100 };
     assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 1, 0, 15360, &note, 1));
     assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 1, 0, 15360, &note, 1));
-    assert(c->q_count == 1);
+    assert(c->q_count == 1 && c->pool_used == 1);
     assert(tb_mpc_ext_queue_replace_region(c, 1, 0, 1, 0, 600, &note, 1));
     assert(tb_mpc_ext_queue_replace_region(c, 1, 0, 1, 720, 1200, &note, 1));
     assert(tb_mpc_ext_queue_replace_clip(c, 1, 0, 1, 0, 15360, &note, 1));
-    assert(c->q_count == 4 && atomic_load(&c->pending_writes) == 4);
+    assert(c->q_count == 4 && c->pool_used == 4 && atomic_load(&c->pending_writes) == 4);
     assert(c->q[1].kind == TB_MPC_OP_REPLACE_REGION && c->q[1].del_t0 == 0);
     assert(c->q[2].kind == TB_MPC_OP_REPLACE_REGION && c->q[2].del_t0 == 720);
     assert(c->q[3].kind == TB_MPC_OP_REPLACE_CLIP);
-    for (unsigned i = 0; i < c->q_count; ++i) free(c->q[i].batch);
+    free(c->note_pool);
     pthread_cond_destroy(&c->wake_cond);
     pthread_mutex_destroy(&c->q_lock);
     free(c);

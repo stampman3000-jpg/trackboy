@@ -14,6 +14,7 @@
 #define TB_MPC_EXT_BATCH_LIMIT  512  /* matches bridge CB_MAX_BATCH_NOTES */
 #define TB_MPC_EXT_MAX_SELF     64  /* cached host-track notes for ghost-note guard */
 #define TB_MPC_EXT_WRITE_Q      128 /* async write FIFO slots (fits 32-track SET_LEN + REPLACE_CLIP switches) */
+#define TB_MPC_EXT_NOTE_POOL    16384 /* pre-allocated ring for malloc-free REPLACE_CLIP/REGION queuing */
 
 #define TB_MPC_VIEW_ONLY_LEN    1u  /* clip length > TB_MPC_EXT_MAX_STEPS or note at/past boundary */
 #define TB_MPC_VIEW_ONLY_NOTES  2u  /* bridge reported more notes than read buffer capacity */
@@ -46,8 +47,8 @@ typedef struct TbMpcWriteOp {
     int64_t      len_ticks;/* for TB_MPC_OP_SET_LEN */
     uint8_t      add_count;/* 0..TB_MPC_EXT_MAX_VOICES (for TB_MPC_OP_REPLACE) */
     TbMpcRawNote add[TB_MPC_EXT_MAX_VOICES];
-    uint32_t      batch_count; /* for TB_MPC_OP_REPLACE_CLIP */
-    TbMpcRawNote *batch;       /* heap-owned by queue, freed after exec/close */
+    uint32_t      batch_count; /* for TB_MPC_OP_REPLACE_CLIP / REPLACE_REGION */
+    uint32_t      pool_off;    /* start index inside TbMpcExt::note_pool */
 } TbMpcWriteOp;
 
 typedef struct TbMpcVoice {
@@ -127,9 +128,13 @@ typedef struct TbMpcExt {
     TbMpcExtSnap    snap;
     TbMpcExtSnap   *poll_scratch;
     TbMpcRawNote   *read_scratch;
+    TbMpcRawNote   *write_scratch;
+    TbMpcRawNote   *note_pool;
     TbMpcWriteOp    q[TB_MPC_EXT_WRITE_Q];
     unsigned        q_head;
     unsigned        q_count;
+    unsigned        pool_head;
+    unsigned        pool_used;
 } TbMpcExt;
 
 /* Lifecycle: starts low-priority ~5 Hz background poller thread.

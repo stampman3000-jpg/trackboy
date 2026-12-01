@@ -169,6 +169,13 @@ typedef struct {
     double cycle_start, cycle_end;
     int bar_valid, time_sig_numerator, time_sig_denominator;
     double bar_start;
+    int pending_pattern;           /* -1 = none, 0..TB_PATTERNS-1 = queued pattern slot */
+    int pending_have_bar;          /* 1 if armed using next-bar fallback (cycle locators invalid) */
+    double pending_bar_start;
+    double pending_bar_next;
+    int wrap_have_last_ppq;
+    double wrap_last_ppq;
+    int wrap_loop_pending;
     uint64_t changed;
     int view_mode; /* 0 = eight columns, 1 = four columns */
     uint32_t port_id;
@@ -788,6 +795,8 @@ static int sync_mpc_ext(Adapter *s) {
             if (project_changed) {
                 if (s->view_loaded) native_persist_view(s);
                 s->native_switch_cols = 0;
+                s->pending_pattern = -1;
+                s->pending_have_bar = 0;
                 if (s->native_bank_restored) {
                     /* setChunk can precede the bridge seeing the new project. */
                     if (s->native_bank_valid) s->native_bank_restored = 0;
@@ -1285,10 +1294,32 @@ static void native_push_slot(Adapter *s, int slot) {
     s->changed |= CHANGED_ALL;
 }
 
-static void switch_native_pattern_cb(void *adapter, int slot) {
-    Adapter *s = adapter;
+static int has_valid_cycle(const Adapter *s) {
+    return s->cycle_valid && isfinite(s->cycle_start) && isfinite(s->cycle_end) &&
+           s->cycle_end > s->cycle_start + 1e-6;
+}
+
+static int has_valid_bar(const Adapter *s) {
+    return s->bar_valid && isfinite(s->bar_start) &&
+           s->time_sig_numerator > 0 && s->time_sig_denominator > 0;
+}
+
+static double current_bar_len(const Adapter *s) {
+    return (double)s->time_sig_numerator * 4.0 / (double)s->time_sig_denominator;
+}
+
+static void clear_pending_pattern(Adapter *s) {
+    s->pending_pattern = -1;
+    s->pending_have_bar = 0;
+}
+
+static void apply_pattern_switch(Adapter *s, int slot) {
     slot = limit(slot, 0, TB_PATTERNS - 1);
-    if (s->engine.active_slot == slot) return;
+    clear_pending_pattern(s);
+    if (s->engine.active_slot == slot) {
+        s->changed |= CHANGED_ALL;
+        return;
+    }
     int old_slot = s->engine.active_slot;
     native_capture_slot(s, old_slot);
     adapter_reset_selection(s);
@@ -1296,6 +1327,41 @@ static void switch_native_pattern_cb(void *adapter, int slot) {
     tb_select_pattern(&s->engine, slot);
     if (s->mpc_snap.connected) native_push_slot(s, slot);
     s->changed |= CHANGED_ALL;
+}
+
+static void switch_native_pattern_cb(void *adapter, int slot) {
+    Adapter *s = adapter;
+    slot = limit(slot, 0, TB_PATTERNS - 1);
+    if (s->mpc_playing) {
+        if (slot == s->engine.active_slot) {
+            if (s->pending_pattern >= 0) {
+                clear_pending_pattern(s);
+                s->changed |= CHANGED_ALL;
+            }
+            return;
+        }
+        if (has_valid_cycle(s)) {
+            if (s->pending_pattern != slot || s->pending_have_bar) {
+                s->pending_pattern = slot;
+                s->pending_have_bar = 0;
+                s->changed |= CHANGED_ALL;
+            }
+            return;
+        }
+        if (has_valid_bar(s)) {
+            double blen = current_bar_len(s);
+            double next_bar = s->bar_start + blen;
+            while (next_bar <= s->mpc_ppq + 1e-6) next_bar += blen;
+            s->pending_pattern = slot;
+            s->pending_have_bar = 1;
+            s->pending_bar_start = s->bar_start;
+            s->pending_bar_next = next_bar;
+            s->changed |= CHANGED_ALL;
+            return;
+        }
+        /* Neither cycle locators nor bar/meter valid: immediate fallback. */
+    }
+    apply_pattern_switch(s, slot);
 }
 
 /* ---- Sparse native pattern bank persistence (|NB1:<base64>) ------------- */
@@ -1637,6 +1703,7 @@ static void *create(const char *dir) {
     s->audition_note = s->audition_input_note = -1;
     s->native_chord_track = s->native_chord_step = -1;
     s->native_saved_slot = -1;
+    s->pending_pattern = -1;
     s->cursor_mpc_col = -1;
     s->created_ms = monotonic_ms();
     for (int i = 0; i < TB_MPC_EXT_MAX_COLS; ++i) s->mpc_play_row[i] = -1;
@@ -2327,6 +2394,7 @@ static void set_param(void *inst, const char *key, const char *val) {
     } else if (!strcmp(key, "bridge_mode")) {
         int next_mode = v != 0;
         if (s->midi_mode != next_mode) {
+            clear_pending_pattern(s);
             if (next_mode) {
                 if (s->mpc_snap.connected && !s->native_skip_capture)
                     native_capture_slot(s, e->active_slot);
@@ -2941,6 +3009,9 @@ static void set_param(void *inst, const char *key, const char *val) {
         int wrapped = !strncmp(src, "TBP:", 4);
         if (wrapped && !parse_port_envelope(src, &saved_id)) { free(stripped); free(nb_slots); return; }
         if (tb_load(e, wrapped ? src + 16 : src)) {
+            clear_pending_pattern(s);
+            s->wrap_have_last_ppq = 0;
+            s->wrap_loop_pending = 0;
             s->midi_mode = loaded_midi_mode;
             if (!s->midi_mode) tb_stop(e);
             if (have_nb && nb_meta.restore_active) {
@@ -3316,8 +3387,13 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
         }
         return snprintf(buf, n, "%s", p->selected_track < 4 ? "1-4" : "5-8");
     }
-    if (!strcmp(key, "pattern")) return snprintf(buf, n, "%d", s->engine.active_slot + 1);
-    if (!strcmp(key, "pattern_display")) return snprintf(buf, n, "%d / %d", s->engine.active_slot + 1, TB_PATTERNS);
+    if (!strcmp(key, "pattern"))
+        return snprintf(buf, n, "%d", (s->pending_pattern >= 0 ? s->pending_pattern : s->engine.active_slot) + 1);
+    if (!strcmp(key, "pattern_display")) {
+        if (s->pending_pattern >= 0)
+            return snprintf(buf, n, "%d > %d", s->engine.active_slot + 1, s->pending_pattern + 1);
+        return snprintf(buf, n, "%d / %d", s->engine.active_slot + 1, TB_PATTERNS);
+    }
     if (!strcmp(key, "track_select")) return snprintf(buf, n, "%d", p->selected_track + 1);
     if (!strcmp(key, "audition")) return snprintf(buf, n, "%d", p->audition);
     if (!strcmp(key, "selected")) {
@@ -3361,28 +3437,40 @@ static int get_param(void *inst, const char *key, char *buf, int n) {
             int sel_li = native_selected_lane_idx(s);
             const TbMpcLane *sel = sel_li >= 0 ? &s->mpc_snap.lane[sel_li] : NULL;
             uint32_t ovf = (sel && sel->overflow > 0) ? sel->overflow : s->mpc_snap.total_overflow;
+            char ptag[16];
+            if (s->pending_pattern >= 0)
+                snprintf(ptag, sizeof ptag, "[P%d>P%d]", s->engine.active_slot + 1, s->pending_pattern + 1);
+            else
+                snprintf(ptag, sizeof ptag, "[P%d]", s->engine.active_slot + 1);
             if (sel) {
                 if (sel->view_only) return native_view_only_text(sel->view_only, buf, n);
                 const char *tag = mpc_type_tag(sel->track_type);
                 if (ovf > 0) {
-                    return snprintf(buf, n, "%.10s [%s] [P%d] OVF +%u!",
-                                    sel->track_name, tag, s->engine.active_slot + 1, ovf);
+                    return snprintf(buf, n, "%.10s [%s] %s OVF +%u!",
+                                    sel->track_name, tag, ptag, ovf);
                 }
                 if (s->visible_count > TB_TRACKS) {
                     int end_col = s->col_scroll + TB_TRACKS;
                     if (end_col > (int)s->visible_count) end_col = (int)s->visible_count;
-                    return snprintf(buf, n, "%.10s [%s] [P%d] %d-%d/%u",
-                                    sel->track_name, tag, s->engine.active_slot + 1,
+                    return snprintf(buf, n, "%.10s [%s] %s %d-%d/%u",
+                                    sel->track_name, tag, ptag,
                                     s->col_scroll + 1, end_col, s->visible_count);
                 }
-                return snprintf(buf, n, "%.12s [%s] [P%d]",
-                                sel->track_name, tag, s->engine.active_slot + 1);
+                return snprintf(buf, n, "%.12s [%s] %s",
+                                sel->track_name, tag, ptag);
             }
-            return snprintf(buf, n, "MPC [P%d] / %u TRK", s->engine.active_slot + 1, s->mpc_snap.lane_count);
+            return snprintf(buf, n, "MPC %s / %u TRK", ptag, s->mpc_snap.lane_count);
         }
         for (int i = 0; i < TB_TRACKS; ++i) if (s->port[i] < 0) return snprintf(buf, n, "MIDI PORT ERROR");
         char name[32]; tb_devices_name(&s->devices, tr->destination, name, sizeof name);
         if (s->port_conflict) return snprintf(buf, n, "TB %08x / ID CHANGED / CH %d", (unsigned)s->port_id, tr->channel + 1);
+        if (s->pending_pattern >= 0) {
+            if (tr->destination)
+                return snprintf(buf, n, "MIDI [P%d>P%d]: %s / CH %d",
+                                s->engine.active_slot + 1, s->pending_pattern + 1, name, tr->channel + 1);
+            return snprintf(buf, n, "MIDI MODE [P%d>P%d]",
+                            s->engine.active_slot + 1, s->pending_pattern + 1);
+        }
         if (s->midi_mode) {
             if (tr->destination) return snprintf(buf, n, "MIDI MODE: %s / CH %d", name, tr->channel + 1);
             return snprintf(buf, n, "MIDI MODE");
@@ -3467,8 +3555,63 @@ void trackerboy_meter(void *inst, int bar_valid, double bar_start, int numerator
 static void song_pos(void *inst, double ppq, double bpm, int playing, int frames) {
     Adapter *s = inst;
     int native = sync_mpc_ext(s);
+    int is_playing = (playing && ppq >= 0 && bpm > 0 && frames > 0 && isfinite(ppq) && isfinite(bpm)) ? 1 : 0;
     s->mpc_playing = (playing && ppq >= 0) ? 1 : 0;
     s->mpc_ppq = ppq;
+    if (!is_playing) {
+        s->wrap_have_last_ppq = 0;
+        s->wrap_loop_pending = 0;
+        if (s->pending_pattern >= 0) apply_pattern_switch(s, s->pending_pattern);
+    } else {
+        double per_block = frames * bpm / (60.0 * 44100.0);
+        double end = ppq + per_block;
+        double near = fmax(0.02, 2.0 * per_block);
+        int cycle_ok = has_valid_cycle(s);
+        int wrapped = 0;
+
+        if (s->wrap_loop_pending) {
+            if (!(cycle_ok && ppq >= s->cycle_end - near && ppq < s->cycle_end)) {
+                s->wrap_loop_pending = 0;
+            }
+        }
+        if (!s->wrap_loop_pending && cycle_ok) {
+            int straddle = (ppq >= s->cycle_start && ppq < s->cycle_end && end >= s->cycle_end);
+            int observed = s->wrap_have_last_ppq &&
+                           s->wrap_last_ppq >= s->cycle_end - near &&
+                           ppq >= s->cycle_start && ppq < s->cycle_start + near &&
+                           ppq < s->wrap_last_ppq;
+            if (straddle || observed) {
+                wrapped = 1;
+                if (straddle) s->wrap_loop_pending = 1;
+            }
+        }
+        s->wrap_last_ppq = ppq;
+        s->wrap_have_last_ppq = 1;
+
+        if (s->pending_pattern >= 0) {
+            int fire = 0;
+            if (cycle_ok) {
+                s->pending_have_bar = 0;
+                if (wrapped) fire = 1;
+            } else if (has_valid_bar(s)) {
+                if (!s->pending_have_bar) {
+                    double blen = current_bar_len(s);
+                    double next_bar = s->bar_start + blen;
+                    while (next_bar <= ppq + 1e-6) next_bar += blen;
+                    s->pending_have_bar = 1;
+                    s->pending_bar_start = s->bar_start;
+                    s->pending_bar_next = next_bar;
+                }
+                if (end >= s->pending_bar_next - 1e-6 ||
+                    fabs(s->bar_start - s->pending_bar_start) > 1e-6) {
+                    fire = 1;
+                }
+            } else {
+                fire = 1;
+            }
+            if (fire) apply_pattern_switch(s, s->pending_pattern);
+        }
+    }
     if (native) {
         if (s->engine.running) tb_stop(&s->engine);
         TbPattern *p = &s->engine.pattern;
