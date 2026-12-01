@@ -89,7 +89,9 @@ A small optional Mac helper in `mac_keyboard/` can type into the grid through MP
 - The bridge must be installed separately so it loads when the MPC app starts.
 - In native mode, audio tracks and TrackBoy's own host track are skipped.
 - After a native pattern switch, MPC Undo can revert live Main clips or track loop lengths. TrackBoy keeps the bank copies of the tracks the switch rewrote. Switch away and back to write the saved pattern to Main again. The Grid's Undo and Redo buttons direct you to MPC Undo in native mode.
-- Native pattern switches write to Main as the bridge processes each track. For a predictable change, switch patterns with the MPC transport stopped.
+- While the MPC is playing, a manual pattern change waits and then switches. It waits for the sequence loop when cycle locators are set, otherwise for the next bar, and it switches immediately if neither is known. Stopping applies a waiting change. Choosing the current pattern again cancels it, and the last choice wins. The UI shows `n > m` and `[Pn>Pm]` while a change is waiting. The switch can still land a little after the loop, and tracks with their own loop lengths may not all restart on step 1.
+- Native pattern switches write to Main as the bridge processes each track, one track at a time. MPC Undo can still revert those clips afterwards.
+- Loading a project saved before native pattern banks were persisted clears any stale bank and captures the active pattern.
 - A MIDI destination can show as OFF if the device is missing or ambiguous. Stop playback when connecting or disconnecting devices.
 
 ## Credits
