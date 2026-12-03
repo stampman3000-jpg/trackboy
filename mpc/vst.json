@@ -2,7 +2,7 @@
   "name": "TrackBoy",
   "vendor": "Stampman3000",
   "uid": "TBG2",
-  "version": 1001,
+  "version": 1100,
   "so": "trackboy-arm32.so",
   "params": "params.json",
   "layout": "layout.conf",
@@ -12,7 +12,7 @@
   "nrpn": false,
   "build": {
     "root": "..",
-    "sources": ["src/tracker.c", "src/state.c", "src/tb_ext_noop.c", "src/midi_devices.c", "src/mpc_ext_client.c", "src/port_identity.c", "src/view_state.c", "src/mpc_adapter.c"],
+    "sources": ["src/tracker.c", "src/state.c", "src/tb_ext_noop.c", "src/midi_devices.c", "src/mpc_ext_client.c", "src/native_keys.c", "src/port_identity.c", "src/view_state.c", "src/mpc_adapter.c"],
     "cflags": ["-Isrc"],
     "libs": ["-lm"]
   }

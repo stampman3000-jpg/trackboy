@@ -28,11 +28,12 @@ typedef struct TbMpcRawNote {
 } TbMpcRawNote;
 
 typedef enum {
-    TB_MPC_OP_REPLACE      = 1,
-    TB_MPC_OP_CLEAR        = 2,
-    TB_MPC_OP_SET_LEN      = 3,
-    TB_MPC_OP_REPLACE_CLIP = 4,
-    TB_MPC_OP_REPLACE_REGION = 5
+    TB_MPC_OP_REPLACE        = 1,
+    TB_MPC_OP_CLEAR          = 2,
+    TB_MPC_OP_SET_LEN        = 3,
+    TB_MPC_OP_REPLACE_CLIP   = 4,
+    TB_MPC_OP_REPLACE_REGION = 5,
+    TB_MPC_OP_PLAY_TOGGLE    = 6
 } TbMpcOpKind;
 
 typedef struct TbMpcWriteOp {
@@ -110,6 +111,16 @@ typedef struct TbMpcExtSnap {
     TbMpcLane lane[TB_MPC_EXT_MAX_COLS];
 } TbMpcExtSnap;
 
+typedef struct {
+    int      valid;      /* 1 if bridge advertises 'focus' and FOCUS succeeded */
+    uint32_t mode;       /* EngineMode current screen/mode ID */
+    int32_t  modal;      /* active JUCE modal component count (0 = none) */
+    int32_t  col;        /* current track col (-1 if unknown) */
+    uint32_t epoch;      /* project epoch */
+    uint64_t ts_ms;      /* CLOCK_MONOTONIC ms when sampled */
+    char     plugin[32]; /* current track plugin name (empty if non-plugin) */
+} TbMpcFocus;
+
 typedef struct TbMpcExt {
     pthread_mutex_t lock;
     pthread_mutex_t q_lock;
@@ -117,6 +128,7 @@ typedef struct TbMpcExt {
     pthread_t       thread;
     atomic_int      running;
     atomic_int      active;      /* 1 when connected + ready */
+    atomic_int      has_focus;   /* 1 when bridge advertises 'focus' capability */
     atomic_uint     generation;     /* increments only when snapshot content changes */
     atomic_uint     pending_writes; /* queued + in-flight writes awaiting readback */
     atomic_uint     write_seq;      /* monotonic counter incremented on each queued/coalesced write */
@@ -126,6 +138,7 @@ typedef struct TbMpcExt {
     int             fd;
     char            sock_path[104];
     TbMpcExtSnap    snap;
+    TbMpcFocus      focus;
     TbMpcExtSnap   *poll_scratch;
     TbMpcRawNote   *read_scratch;
     TbMpcRawNote   *write_scratch;
@@ -158,6 +171,7 @@ int tb_mpc_ext_queue_replace_clip(TbMpcExt *c, uint32_t col, uint32_t row, uint3
 int tb_mpc_ext_queue_replace_region(TbMpcExt *c, uint32_t col, uint32_t row, uint32_t if_epoch,
                                     int64_t del_t0, int64_t del_t1,
                                     const TbMpcRawNote *notes, uint32_t note_count);
+int tb_mpc_ext_queue_play_toggle(TbMpcExt *c);
 
 /* Lock-free fast checks safe from audio or UI threads. */
 int      tb_mpc_ext_active(const TbMpcExt *c);
@@ -168,6 +182,10 @@ int      tb_mpc_ext_writes_synced(const TbMpcExt *c);
 /* Non-blocking snapshot copy for UI rendering (uses trylock, never blocks).
  * Returns 1 if snapshot copied and connected, 0 otherwise. */
 int tb_mpc_ext_snapshot(TbMpcExt *c, TbMpcExtSnap *out);
+
+/* Non-blocking focus copy (uses trylock, never blocks).
+ * Returns 1 if focus was copied and valid, 0 otherwise. */
+int tb_mpc_ext_focus(TbMpcExt *c, TbMpcFocus *out);
 
 /* Pure helper exposed for unit testing: packs raw 960 PPQ notes from one clip
  * into 1 fixed column with up to TB_MPC_EXT_MAX_VOICES (4) sorted chord voices per step. */

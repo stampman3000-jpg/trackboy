@@ -29,7 +29,7 @@ TRACKERBOY_SKIN_FONT_DIR="${TRACKERBOY_SKIN_FONT_DIR:-$MPC_VST/tools/html_art/fo
 cp "$MPC_VST/wrapper/vst2_wrap.c" "$here/build/vst2_wrap.c"
 patch --batch --forward -F 0 "$here/build/vst2_wrap.c" < "$here/vst2-loop.patch"
 
-SRCS="src/tracker.c src/state.c src/tb_ext_noop.c src/midi_devices.c src/mpc_ext_client.c src/port_identity.c src/view_state.c src/mpc_adapter.c mpc/build/vst2_wrap.c"
+SRCS="src/tracker.c src/state.c src/tb_ext_noop.c src/midi_devices.c src/mpc_ext_client.c src/native_keys.c src/port_identity.c src/view_state.c src/mpc_adapter.c mpc/build/vst2_wrap.c"
 
 if [ "$ARCH" = "all" ] || [ "$ARCH" = "armv7" ]; then
   echo "=== Building TrackBoy VST2 (armv7 / Gen 1) ==="

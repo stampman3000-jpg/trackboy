@@ -5,6 +5,7 @@
 #include "mpc_ext_client.h"
 #include "port_identity.h"
 #include "remote_keys.h"
+#include "native_keys.h"
 #include "view_state.h"
 #include "engine.h"
 
@@ -119,6 +120,7 @@ typedef struct {
     TbEngine engine;
     TbDevices devices;
     TbMpcExt mpc_ext;
+    TbNativeKeysClient native_keys;
     TbMpcExtSnap mpc_snap;
     TbMpcExtSnap scratch_snap;
     TbMpcLane scratch_lanes[TB_MPC_EXT_MAX_COLS];
@@ -1717,6 +1719,7 @@ static void *create(const char *dir) {
     open_ports(s);
     tb_devices_init(&s->devices);
     tb_mpc_ext_init(&s->mpc_ext);
+    tb_native_keys_attach(&s->native_keys);
     s->ext_ui_hooks = tb_adapter_ext_hooks_get();
     if (s->ext_ui_hooks && s->ext_ui_hooks->create) {
         TbAdapterCtx ctx = adapter_ctx(s);
@@ -1728,6 +1731,7 @@ static void *create(const char *dir) {
 static void destroy(void *inst) {
     Adapter *s = inst;
     if (!s) return;
+    tb_native_keys_detach(&s->native_keys);
     if (s->view_loaded) native_persist_view(s);
     tb_stop(&s->engine);
     audition_off(s);
@@ -1741,6 +1745,89 @@ static void destroy(void *inst) {
 
 static void set_param(void *inst, const char *key, const char *val);
 
+/* Shared keyboard action handler used by both the Mac helper (MIDI CC 119)
+ * and the native USB/Bluetooth keyboard reader. Preserves all v1.0.1 shortcuts,
+ * view-only guards, saved pattern banks, and NATIVE/MIDI mode behavior. */
+static void apply_remote_command(Adapter *s, int command) {
+    if (command == TB_REMOTE_SHIFT_DOWN) {
+        uint64_t now = monotonic_ms();
+        s->keyboard_shift_until_ms = now ? now + 1000 : 0;
+    } else if (command == TB_REMOTE_SHIFT_UP) {
+        s->keyboard_shift_until_ms = 0;
+    } else if (command == TB_REMOTE_TOGGLE_DOWN) {
+        uint64_t now = monotonic_ms();
+        s->keyboard_toggle_until_ms = now ? now + 1000 : 0;
+    } else if (command == TB_REMOTE_TOGGLE_UP) {
+        s->keyboard_toggle_until_ms = 0;
+    } else if (command == TB_REMOTE_CLOSE_POPUP) {
+        set_param(s, "popup_close", "1");
+    } else if (command == TB_REMOTE_PLAY_TOGGLE) {
+        (void)tb_mpc_ext_queue_play_toggle(&s->mpc_ext);
+    } else if (s->ui_mode != 2 && (command == TB_REMOTE_TRANSPOSE_UP || command == TB_REMOTE_TRANSPOSE_DOWN)) {
+        TbPattern *p = &s->engine.pattern;
+        TbMpcLane *ml = native_selected_lane(s);
+        if (ml) {
+            const TbMpcCell *mc = &ml->step[p->selected_step];
+            if (mc->count > 0) {
+                int cur = mc->voice[0].note;
+                int next = limit(cur + (command == TB_REMOTE_TRANSPOSE_UP ? 1 : -1), 0, 127);
+                if (next != cur) {
+                    char value[8]; snprintf(value, sizeof value, "%d", next);
+                    set_param(s, "pitch", value);
+                }
+            }
+        } else {
+            TbStep *step = &p->track[p->selected_track].step[p->selected_step];
+            if (step->note >= 0) {
+                int current = tb_pattern_step_pitch(p, p->selected_track, step);
+                int next = limit(current + (command == TB_REMOTE_TRANSPOSE_UP ? 1 : -1), 0, 127);
+                if (next != current) {
+                    char value[8]; snprintf(value, sizeof value, "%d", next);
+                    set_param(s, "pitch", value);
+                }
+            }
+        }
+    } else if (s->ui_mode == 2) {
+        return;
+    } else if (command == TB_REMOTE_OPEN_STEP) {
+        set_param(s, "popup_step", "1");
+    } else if (command == TB_REMOTE_SELECT_ALL) {
+        s->range_active = 1; s->range_is_span = 0;
+        s->range_track = s->engine.pattern.selected_track;
+        s->range_slot = s->engine.active_slot;
+        s->range_anchor = s->engine.pattern.selected_step;
+        s->sel_mask = tb_mask_all(); s->changed |= CHANGED_ALL;
+    } else if (command == TB_REMOTE_CUT) {
+        set_param(s, "cut_step", "1");
+    } else if (command == TB_REMOTE_UNDO || command == TB_REMOTE_REDO) {
+        set_param(s, command == TB_REMOTE_UNDO ? "undo" : "redo", "1");
+    } else if (command >= TB_REMOTE_CLEAR && command <= TB_REMOTE_PASTE) {
+        const char *key = command == TB_REMOTE_CLEAR ? "clear" : command == TB_REMOTE_COPY ? "copy_step" : "paste_step";
+        set_param(s, key, "1");
+    } else if (command >= TB_REMOTE_LEFT && command <= TB_REMOTE_DOWN) {
+        int track_delta = (command == TB_REMOTE_RIGHT) - (command == TB_REMOTE_LEFT);
+        int row_delta = (command == TB_REMOTE_DOWN) - (command == TB_REMOTE_UP);
+        if (row_delta && keyboard_shift_active(s)) {
+            int row = limit(s->engine.pattern.selected_step + row_delta, 0, TB_STEPS - 1);
+            if (row != s->engine.pattern.selected_step) adapter_extend_range(s, row);
+            s->selection_age = 0; s->changed |= CHANGED_ALL;
+            return;
+        }
+        int previous_track = s->engine.pattern.selected_track;
+        if (s->mpc_snap.connected && track_delta != 0) {
+            native_select_visible_col(s, s->native_sel_col + track_delta, 1);
+            if (row_delta != 0) tb_navigate(&s->engine, 0, row_delta);
+        } else {
+            tb_navigate(&s->engine, track_delta, row_delta);
+        }
+        if (!s->mpc_snap.connected && previous_track != s->engine.pattern.selected_track)
+            adapter_reset_selection(s);
+        else adapter_clear_range(s);
+        s->selection_age = 0;
+        s->changed |= CHANGED_ALL;
+    }
+}
+
 static void midi(void *inst, const uint8_t *m, int n) {
     Adapter *s = inst;
     if (!s || !m || n < 3) return;
@@ -1751,81 +1838,7 @@ static void midi(void *inst, const uint8_t *m, int n) {
             s->keyboard_nav_at = s->frames;
         } else if (s->keyboard_nav_pending && s->frames - s->keyboard_nav_at <= 8820) {
             s->keyboard_nav_pending = 0;
-            if (command == TB_REMOTE_SHIFT_DOWN) {
-                uint64_t now = monotonic_ms();
-                s->keyboard_shift_until_ms = now ? now + 1000 : 0;
-            } else if (command == TB_REMOTE_SHIFT_UP) {
-                s->keyboard_shift_until_ms = 0;
-            } else if (command == TB_REMOTE_TOGGLE_DOWN) {
-                uint64_t now = monotonic_ms();
-                s->keyboard_toggle_until_ms = now ? now + 1000 : 0;
-            } else if (command == TB_REMOTE_TOGGLE_UP) {
-                s->keyboard_toggle_until_ms = 0;
-            } else if (command == TB_REMOTE_CLOSE_POPUP) {
-                set_param(s, "popup_close", "1");
-            } else if (s->ui_mode != 2 && (command == TB_REMOTE_TRANSPOSE_UP || command == TB_REMOTE_TRANSPOSE_DOWN)) {
-                TbPattern *p = &s->engine.pattern;
-                TbMpcLane *ml = native_selected_lane(s);
-                if (ml) {
-                    const TbMpcCell *mc = &ml->step[p->selected_step];
-                    if (mc->count > 0) {
-                        int cur = mc->voice[0].note;
-                        int next = limit(cur + (command == TB_REMOTE_TRANSPOSE_UP ? 1 : -1), 0, 127);
-                        if (next != cur) {
-                            char value[8]; snprintf(value, sizeof value, "%d", next);
-                            set_param(s, "pitch", value);
-                        }
-                    }
-                } else {
-                    TbStep *step = &p->track[p->selected_track].step[p->selected_step];
-                    if (step->note >= 0) {
-                        int current = tb_pattern_step_pitch(p, p->selected_track, step);
-                        int next = limit(current + (command == TB_REMOTE_TRANSPOSE_UP ? 1 : -1), 0, 127);
-                        if (next != current) {
-                            char value[8]; snprintf(value, sizeof value, "%d", next);
-                            set_param(s, "pitch", value);
-                        }
-                    }
-                }
-            } else if (s->ui_mode == 2) {
-                return;
-            } else if (command == TB_REMOTE_OPEN_STEP) {
-                set_param(s, "popup_step", "1");
-            } else if (command == TB_REMOTE_SELECT_ALL) {
-                s->range_active = 1; s->range_is_span = 0;
-                s->range_track = s->engine.pattern.selected_track;
-                s->range_slot = s->engine.active_slot;
-                s->range_anchor = s->engine.pattern.selected_step;
-                s->sel_mask = tb_mask_all(); s->changed |= CHANGED_ALL;
-            } else if (command == TB_REMOTE_CUT) {
-                set_param(s, "cut_step", "1");
-            } else if (command == TB_REMOTE_UNDO || command == TB_REMOTE_REDO) {
-                set_param(s, command == TB_REMOTE_UNDO ? "undo" : "redo", "1");
-            } else if (command >= TB_REMOTE_CLEAR && command <= TB_REMOTE_PASTE) {
-                const char *key = command == TB_REMOTE_CLEAR ? "clear" : command == TB_REMOTE_COPY ? "copy_step" : "paste_step";
-                set_param(s, key, "1");
-            } else if (command >= TB_REMOTE_LEFT && command <= TB_REMOTE_DOWN) {
-                int track_delta = (command == TB_REMOTE_RIGHT) - (command == TB_REMOTE_LEFT);
-                int row_delta = (command == TB_REMOTE_DOWN) - (command == TB_REMOTE_UP);
-                if (row_delta && keyboard_shift_active(s)) {
-                    int row = limit(s->engine.pattern.selected_step + row_delta, 0, TB_STEPS - 1);
-                    if (row != s->engine.pattern.selected_step) adapter_extend_range(s, row);
-                    s->selection_age = 0; s->changed |= CHANGED_ALL;
-                    return;
-                }
-                int previous_track = s->engine.pattern.selected_track;
-                if (s->mpc_snap.connected && track_delta != 0) {
-                    native_select_visible_col(s, s->native_sel_col + track_delta, 1);
-                    if (row_delta != 0) tb_navigate(&s->engine, 0, row_delta);
-                } else {
-                    tb_navigate(&s->engine, track_delta, row_delta);
-                }
-                if (!s->mpc_snap.connected && previous_track != s->engine.pattern.selected_track)
-                    adapter_reset_selection(s);
-                else adapter_clear_range(s);
-                s->selection_age = 0;
-                s->changed |= CHANGED_ALL;
-            }
+            apply_remote_command(s, command);
         } else s->keyboard_nav_pending = 0;
         return;
     }
@@ -3552,9 +3565,42 @@ void trackerboy_meter(void *inst, int bar_valid, double bar_start, int numerator
     s->time_sig_numerator = numerator; s->time_sig_denominator = denominator;
 }
 
+/* Called ONLY from host effGetParamDisplay (not internal housekeeping polls).
+ * Lock-free atomic heartbeat used by the native keyboard focus gate. */
+void trackerboy_host_display_poll(void *inst) {
+    Adapter *s = inst;
+    if (!s) return;
+    tb_native_keys_mark_display_poll(&s->native_keys, monotonic_ms());
+}
+
+static void native_key_on_command(void *ctx, int remote_cmd) {
+    apply_remote_command((Adapter *)ctx, remote_cmd);
+}
+
+static void native_key_on_note(void *ctx, int note_on, uint8_t note, uint8_t vel) {
+    uint8_t msg[3] = { (uint8_t)(note_on ? 0x90 : 0x80), note, note_on ? vel : 0 };
+    midi(ctx, msg, 3);
+}
+
+static void drain_native_keys(Adapter *s) {
+    static const TbNativeKeySink sink = { native_key_on_command, native_key_on_note };
+    uint64_t now = monotonic_ms();
+    TbMpcFocus focus;
+    const TbMpcFocus *fp = tb_mpc_ext_focus(&s->mpc_ext, &focus) ? &focus : NULL;
+    tb_native_keys_drain(&s->native_keys, now, fp, &sink, s);
+    /* Keep Shift and Toggle (Ctrl/Cmd) latched while physically held. */
+    if (s->native_keys.mapper.shift_sent && now) {
+        s->keyboard_shift_until_ms = now + 1000;
+    }
+    if (s->native_keys.mapper.toggle_sent && now) {
+        s->keyboard_toggle_until_ms = now + 1000;
+    }
+}
+
 static void song_pos(void *inst, double ppq, double bpm, int playing, int frames) {
     Adapter *s = inst;
     int native = sync_mpc_ext(s);
+    drain_native_keys(s);
     int is_playing = (playing && ppq >= 0 && bpm > 0 && frames > 0 && isfinite(ppq) && isfinite(bpm)) ? 1 : 0;
     s->mpc_playing = (playing && ppq >= 0) ? 1 : 0;
     s->mpc_ppq = ppq;

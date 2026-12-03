@@ -2,10 +2,11 @@ CC ?= cc
 CFLAGS ?= -std=c11 -O1 -g -Wall -Wextra -Werror
 
 .PHONY: test host-test clean
-test: build/test_tracker build/test_devices build/test_mpc_ext build/test_port_identity build/test_view_state
+test: build/test_tracker build/test_devices build/test_mpc_ext build/test_native_keys build/test_port_identity build/test_view_state
 	./build/test_tracker
 	./build/test_devices
 	./build/test_mpc_ext
+	./build/test_native_keys
 	./build/test_port_identity
 	./build/test_view_state
 
@@ -20,6 +21,10 @@ build/test_devices: src/midi_devices.c src/midi_devices.h tests/test_devices.c t
 build/test_mpc_ext: src/mpc_ext_client.c src/mpc_ext_client.h tests/test_mpc_ext.c
 	mkdir -p build
 	$(CC) $(CFLAGS) -DTB_TEST -Isrc src/mpc_ext_client.c tests/test_mpc_ext.c -lm -pthread -o $@
+
+build/test_native_keys: src/native_keys.c src/native_keys.h src/remote_keys.h src/mpc_ext_client.h tests/test_native_keys.c
+	mkdir -p build
+	$(CC) $(CFLAGS) -DTB_TEST -Isrc src/native_keys.c tests/test_native_keys.c -pthread -o $@
 
 build/test_port_identity: src/port_identity.c src/port_identity.h tests/test_port_identity.c
 	mkdir -p build

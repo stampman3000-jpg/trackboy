@@ -353,6 +353,60 @@ typedef struct {
     uint32_t row;
 } PollCache;
 
+static uint64_t ext_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static int caps_has_token(const char *line, const char *token) {
+    char caps[192];
+    parse_str_kv(line, "caps=", caps, sizeof caps);
+    if (!caps[0]) return 0;
+    size_t tlen = strlen(token);
+    const char *p = caps;
+    while (*p) {
+        const char *comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len == tlen && strncmp(p, token, tlen) == 0) return 1;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return 0;
+}
+
+static int parse_hex_u32_kv(const char *line, const char *key, uint32_t *out) {
+    const char *p = strstr(line, key);
+    if (!p) return 0;
+    p += strlen(key);
+    char *end = NULL;
+    unsigned long v = strtoul(p, &end, 0);
+    if (end == p) return 0;
+    *out = (uint32_t)v;
+    return 1;
+}
+
+static void poll_focus_cmd(TbMpcExt *c) {
+    char line[512];
+    if (!send_line(c->fd, "FOCUS\n") || recv_line(c->fd, line, sizeof line) < 0) {
+        return;
+    }
+    if (strncmp(line, "OK ", 3) != 0) return;
+    TbMpcFocus f;
+    memset(&f, 0, sizeof f);
+    f.col = -1;
+    (void)parse_hex_u32_kv(line, "mode=", &f.mode);
+    (void)parse_i32_kv(line, "modal=", &f.modal);
+    (void)parse_i32_kv(line, "col=", &f.col);
+    (void)parse_u32_kv(line, "epoch=", &f.epoch);
+    parse_quoted_kv(line, "plugin=", f.plugin, sizeof f.plugin);
+    f.ts_ms = ext_monotonic_ms();
+    f.valid = 1;
+    pthread_mutex_lock(&c->lock);
+    c->focus = f;
+    pthread_mutex_unlock(&c->lock);
+}
+
 /* Returns: 1 = refreshed *next, 2 = unchanged (keep existing snap), 0 = offline/error */
 static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     if (!ensure_connected(c)) return 0;
@@ -383,7 +437,17 @@ static int poll_once(TbMpcExt *c, PollCache *cache, TbMpcExtSnap *next) {
     parse_str_kv(line, "fw=", fw, sizeof fw);
     parse_quoted_kv(line, "project=", project_name, sizeof project_name);
     if (!project_name[0]) parse_str_kv(line, "project=", project_name, sizeof project_name);
+    int has_focus = caps_has_token(line, "focus");
+    atomic_store_explicit(&c->has_focus, has_focus, memory_order_release);
     if (!ready) return 0;
+
+    if (has_focus) {
+        poll_focus_cmd(c);
+    } else {
+        pthread_mutex_lock(&c->lock);
+        c->focus.valid = 0;
+        pthread_mutex_unlock(&c->lock);
+    }
 
     unsigned target_row = atomic_load_explicit(&c->target_row, memory_order_relaxed);
     if (target_row > 7u) target_row = 7u;
@@ -633,6 +697,8 @@ static int exec_write_op(TbMpcExt *c, const TbMpcWriteOp *op, const TbMpcRawNote
             if (w <= 0) break;
             n += w;
         }
+    } else if (op->kind == TB_MPC_OP_PLAY_TOGGLE) {
+        snprintf(cmd, sizeof cmd, "PLAY_TOGGLE\n");
     } else {
         return 1;
     }
@@ -722,7 +788,9 @@ static void *poll_thread(void *arg) {
                 pthread_mutex_lock(&c->lock);
                 int changed = c->snap.connected != 0;
                 if (changed) c->snap = *next;
+                c->focus.valid = 0;
                 pthread_mutex_unlock(&c->lock);
+                atomic_store_explicit(&c->has_focus, 0, memory_order_release);
                 atomic_store_explicit(&c->active, 0, memory_order_release);
                 if (changed) atomic_fetch_add_explicit(&c->generation, 1u, memory_order_release);
             } else {
@@ -747,9 +815,10 @@ static void *poll_thread(void *arg) {
             atomic_fetch_sub_explicit(&c->pending_writes, (unsigned)drained, memory_order_release);
         }
 
-        /* ~5 Hz (200 ms) when connected, 100 ms during disconnect debounce,
+        /* 10 Hz (100 ms) when FOCUS is active, ~5 Hz (200 ms) otherwise, 100 ms during disconnect debounce,
          * 1 Hz (1000 ms) backoff when bridge absent; wakes immediately on edits/row switches. */
-        int sleep_ms = res > 0 ? 200 : retry_fast ? 100 : 1000;
+        int sleep_ms = res > 0 ? (atomic_load_explicit(&c->has_focus, memory_order_relaxed) ? 100 : 200)
+                               : retry_fast ? 100 : 1000;
         wait_next_tick(c, sleep_ms, res > 0, cache.valid ? cache.row : 0u);
     }
     close_sock(c);
@@ -985,6 +1054,25 @@ int tb_mpc_ext_queue_replace_region(TbMpcExt *c, uint32_t col, uint32_t row, uin
     return queue_replace_clip(c, col, row, if_epoch, del_t0, del_t1, notes, note_count, 1);
 }
 
+int tb_mpc_ext_queue_play_toggle(TbMpcExt *c) {
+    if (!tb_mpc_ext_active(c)) return 0;
+    int ok = 0;
+    pthread_mutex_lock(&c->q_lock);
+    if (c->q_count < TB_MPC_EXT_WRITE_Q) {
+        unsigned idx = (c->q_head + c->q_count) % TB_MPC_EXT_WRITE_Q;
+        TbMpcWriteOp *op = &c->q[idx];
+        memset(op, 0, sizeof *op);
+        op->kind = TB_MPC_OP_PLAY_TOGGLE;
+        op->seq = atomic_fetch_add_explicit(&c->write_seq, 1u, memory_order_release) + 1u;
+        c->q_count++;
+        atomic_fetch_add_explicit(&c->pending_writes, 1u, memory_order_release);
+        pthread_cond_signal(&c->wake_cond);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&c->q_lock);
+    return ok;
+}
+
 int tb_mpc_ext_active(const TbMpcExt *c) {
     return atomic_load_explicit(&c->active, memory_order_acquire) != 0;
 }
@@ -1009,4 +1097,13 @@ int tb_mpc_ext_snapshot(TbMpcExt *c, TbMpcExtSnap *out) {
     *out = c->snap;
     pthread_mutex_unlock(&c->lock);
     return out->connected != 0;
+}
+
+int tb_mpc_ext_focus(TbMpcExt *c, TbMpcFocus *out) {
+    if (!c || !out || !tb_mpc_ext_active(c)) return 0;
+    if (!atomic_load_explicit(&c->has_focus, memory_order_acquire)) return 0;
+    if (pthread_mutex_trylock(&c->lock) != 0) return 0;
+    *out = c->focus;
+    pthread_mutex_unlock(&c->lock);
+    return out->valid != 0;
 }
