@@ -243,7 +243,7 @@ static void test_v2_pinned_columns_chords_and_set_len(void) {
     wait_ms(450);
     assert(atomic_load(&ms.list_calls) == calls_before);
 
-    /* 4. Switch to Pattern 2 -> Row 1 (Clip Matrix Row 1) */
+    /* 4. Switch mirrored row to Row 1 (Clip Matrix Row 1) */
     tb_mpc_ext_set_row(&client, 1);
     ok = 0;
     for (int i = 0; i < 30; ++i) {

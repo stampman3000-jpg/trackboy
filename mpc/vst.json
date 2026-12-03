@@ -2,7 +2,7 @@
   "name": "TrackBoy",
   "vendor": "Stampman3000",
   "uid": "TBG2",
-  "version": 1100,
+  "version": 1110,
   "so": "trackboy-arm32.so",
   "params": "params.json",
   "layout": "layout.conf",

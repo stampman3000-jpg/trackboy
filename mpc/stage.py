@@ -326,7 +326,7 @@ def package_bridge_zip(bridge_dir, version, out_dir):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", default="1.1.0", help="Release version (default: 1.1.0)")
+    ap.add_argument("--version", default="1.1.1", help="Release version (default: 1.1.1)")
     ap.add_argument("-o", "--out", default=str(ROOT / "dist"), help="Output directory (default: dist)")
     ap.add_argument("--open-mpc", help="Path to open-mpc/mpc-vst-plugins checkout with tools/sdk_release.py")
     ap.add_argument("--bridge-dir", help="Path to mpc-clip-bridge checkout")
