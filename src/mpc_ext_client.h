@@ -155,7 +155,7 @@ typedef struct TbMpcExt {
 void tb_mpc_ext_init(TbMpcExt *c);
 void tb_mpc_ext_close(TbMpcExt *c);
 
-/* Select which row to mirror: 0 = Main/Seq (Pattern 1), 1..7 = Clip Matrix (Patterns 2..8). */
+/* Select which row to mirror: 0 = Main/Seq (used by TrackBoy's P1..P8 bank), 1..7 = Clip Matrix. */
 void tb_mpc_ext_set_row(TbMpcExt *c, unsigned row);
 
 /* Queue atomic surgical edits (never blocks on socket I/O; wakes background thread immediately). */

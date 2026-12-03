@@ -2685,6 +2685,163 @@ int main(void) {
         pthread_mutex_destroy(&nm.mu);
     }
 
+    /* P1 (d): A novel external Row 0 write (e.g. mpc-clip-ctl write-notes or MPC Grid Edit)
+     * after copying/switching patterns must be captured into the active slot instead of being
+     * discarded as an undo revert, while a subsequent MPC Undo of a switch still keeps the slot. */
+    {
+        const MockMpcNote bass_notes[] = {
+            { 0, 480, 48, 100, 100 },
+            { 960, 480, 51, 96, 100 },
+        };
+        const MockMpcNote og_drums[] = {
+            { 0, 240, 36, 122, 100 },
+            { 0, 240, 44, 88, 100 },
+            { 960, 240, 40, 118, 100 },
+            { 2400, 240, 36, 115, 100 },
+            { 15120, 240, 45, 92, 100 },
+        };
+        const MockMpcNote amen_drums[] = {
+            { 0, 240, 36, 122, 100 },
+            { 0, 240, 45, 93, 100 },
+            { 480, 240, 36, 110, 100 },
+            { 960, 240, 40, 120, 100 },
+        };
+
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.epoch = 4; nm.rev = 1; nm.len_ticks = 15360; nm.multi_col = 1; nm.report_loop_len = 1;
+        nm.track_count = 3;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "keygroup", "Bass", "" };
+        nm.tracks[2] = (MockMpcTrack){ 2, "drum", "Drums", "" };
+        nm.col_len_ticks[1] = 3840;
+        nm.col_len_ticks[2] = 15360; /* 64 steps / 4 bars */
+        memcpy(nm.col_notes[1], bass_notes, sizeof bass_notes);
+        nm.col_count[1] = (int)(sizeof bass_notes / sizeof bass_notes[0]);
+        memcpy(nm.col_notes[2], og_drums, sizeof og_drums);
+        nm.col_count[2] = (int)(sizeof og_drums / sizeof og_drums[0]);
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p1d_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Bass [KEY] [P1]");
+        fx->setParameter(fx, param("head_2"), 1);
+        wait_display(fx, "port_status", "Drums [DRM] [P1]");
+
+        /* Copy P1 (OG), switch to P2, paste onto P2, switch back to P1, and let readback settle. */
+        fx->setParameter(fx, param("copy_pattern"), 1);
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+            r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("paste_pattern"), 1);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+            r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 0.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+        }
+        for (int tries = 0; tries < 25; ++tries) {
+            process(fx);
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "cell_2", text); CHECK(strstr(text, "C1") && strstr(text, "G#1"));
+
+        /* External write-notes drops Amen onto col 2 Row 0 with no TrackBoy edit. */
+        pthread_mutex_lock(&nm.mu);
+        memcpy(nm.col_notes[2], amen_drums, sizeof amen_drums);
+        nm.col_count[2] = (int)(sizeof amen_drums / sizeof amen_drums[0]);
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+
+        for (int tries = 0; tries < 60; ++tries) {
+            process(fx);
+            display(fx, "cell_2", text);
+            if (strstr(text, "A1")) break; /* step 0 chord is now C1 A1 (36 + 45) */
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+        display(fx, "cell_2", text); CHECK(strstr(text, "C1") && strstr(text, "A1"));
+        /* Must NOT falsely trigger the switch-revert notice. */
+        display(fx, "port_status", text); CHECK(strcmp(text, "MPC UNDO/EXT - SLOT KEPT") != 0);
+
+        /* Switch P1 -> P2: P2 keeps OG; switch P2 -> P1: P1 keeps Amen (not OG!). */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        nm_expect_lane(&nm, 2, og_drums, (int)(sizeof og_drums / sizeof og_drums[0]));
+        nm_expect_lane(&nm, 1, bass_notes, (int)(sizeof bass_notes / sizeof bass_notes[0]));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        nm_expect_lane(&nm, 2, amen_drums, (int)(sizeof amen_drums / sizeof amen_drums[0]));
+        nm_expect_lane(&nm, 1, bass_notes, (int)(sizeof bass_notes / sizeof bass_notes[0]));
+        for (int tries = 0; tries < 25; ++tries) {
+            process(fx);
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+
+        /* Simulate MPC Undo of the P2 -> P1 push (Row 0 reverts from Amen back to OG).
+         * TrackBoy must still guard P1 against the revert so P1 and P2 do not collapse. */
+        pthread_mutex_lock(&nm.mu);
+        memcpy(nm.col_notes[2], og_drums, sizeof og_drums);
+        nm.col_count[2] = (int)(sizeof og_drums / sizeof og_drums[0]);
+        nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "port_status", "MPC UNDO/EXT - SLOT KEPT");
+
+        /* Switching away and back restores both distinct slots cleanly. */
+        fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+        nm_expect_lane(&nm, 2, og_drums, (int)(sizeof og_drums / sizeof og_drums[0]));
+        fx->setParameter(fx, param("pattern"), 0.0f);
+        nm_expect_lane(&nm, 2, amen_drums, (int)(sizeof amen_drums / sizeof amen_drums[0]));
+
+        /* Visiting an empty P3 and then switching P2 -> P1 -> external CLEAR must still
+         * capture the empty clip into P1 (not treat P3's emptiness as an undo revert). */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 2));
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            nm_expect_lane(&nm, 2, og_drums, (int)(sizeof og_drums / sizeof og_drums[0]));
+            fx->setParameter(fx, param("pattern"), 0.0f);
+            nm_expect_lane(&nm, 2, amen_drums, (int)(sizeof amen_drums / sizeof amen_drums[0]));
+            for (int tries = 0; tries < 25; ++tries) {
+                process(fx);
+                struct timespec ts = { 0, 20000000L };
+                nanosleep(&ts, NULL);
+            }
+            pthread_mutex_lock(&nm.mu);
+            nm.col_count[2] = 0;
+            nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            for (int tries = 0; tries < 60; ++tries) {
+                process(fx);
+                display(fx, "cell_2", text);
+                if (strstr(text, "---")) break;
+                struct timespec ts = { 0, 20000000L };
+                nanosleep(&ts, NULL);
+            }
+            display(fx, "cell_2", text); CHECK(strstr(text, "---") != NULL);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            nm_expect_lane(&nm, 2, og_drums, (int)(sizeof og_drums / sizeof og_drums[0]));
+            fx->setParameter(fx, param("pattern"), 0.0f);
+            nm_expect_lane(&nm, 2, NULL, 0);
+        }
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
     /* P2 (1): NATIVE/MIDI mode switch, state persistence (|MODE=MIDI only in MIDI mode),
      * zero bridge writes in MIDI mode, and no bank wipe or blind push on Native->MIDI->Native. */
     {
