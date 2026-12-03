@@ -6,5 +6,13 @@
     "firmware": "3.10.1.12",
     "date": "2026-12-01",
     "notes": "Gen1 only. Firmware build 3.10.1.12, Build ID 851d050eb03ce0b8663aaa572b2599813cbf53d4. Asset TrackBoy-1.0.1-mpc-armv7.zip sha256 0dbd962c722a61cf3ba352be813b39b12d1b0fb71e032ffc3c0cd1cd76cf13bc (VST/trackboy-arm32.so md5 85be7ce395c6f16b62217ca087a90065). Tested by Stampman3000 on an MPC One: MIDI fallback and native Clip Bridge mode, including queued pattern switches and save/reload of native pattern banks. aarch64/Gen2 zip packaged, not tested on hardware. Optional mpc-clip-bridge is a separate addin."
+  },
+  {
+    "id": "trackboy",
+    "version": "1.1.0",
+    "device": "MPC One",
+    "firmware": "3.10.1.12",
+    "date": "2026-12-03",
+    "notes": "Gen1 only. Firmware build 3.10.1.12, Build ID 851d050eb03ce0b8663aaa572b2599813cbf53d4. Asset TrackBoy-1.1.0-mpc-armv7.zip sha256 6f5b760dbcc32ed3f816881cf60a13795d676333c3615064f3a9fff9b006bf35 (VST/trackboy-arm32.so md5 054a4d887cd8fcbb12f938c2cda74ffe, the exact binary run on the MPC One). Tested by Stampman3000 on an MPC One with a wired USB keyboard and Clip Bridge 1.3.0: notes and editing shortcuts, the focus gate in naming screens and dialogs, Space play/stop, and saved pattern banks across save/reload. Bluetooth keyboards and aarch64/Gen2 not tested on hardware."
   }
 ]
