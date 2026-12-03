@@ -2,7 +2,7 @@
 
 ## 1.1.1 — 2026-12-03
 
-- Fix: notes written into a pattern from outside TrackBoy (MPC grid edits, overdubs, bridge writes) after a pattern switch are now kept in that pattern instead of being replaced by the old copy. MPC Undo straight after a switch is still protected.
+- Fix: notes written into a pattern from outside TrackBoy (MPC grid edits, overdubs, bridge writes) after a pattern switch are now kept in that pattern instead of being replaced by the old copy — including when a track in a new pattern reuses the same clip as an earlier pattern. MPC Undo straight after a switch is still protected.
 
 ## 1.1.0 — 2026-12-03
 

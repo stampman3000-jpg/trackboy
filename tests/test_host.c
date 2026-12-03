@@ -2842,6 +2842,279 @@ int main(void) {
         pthread_mutex_destroy(&nm.mu);
     }
 
+    /* P1 (e): External writes into fresh multi-track slots (P3/P4/P5) that reuse drums/bass
+     * from an earlier pattern (P2) alongside new melody/pads must keep ALL four tracks across
+     * P2 -> P4 switches, while real LIFO/coalesced MPC Undo after a switch stays protected. */
+    {
+        const MockMpcNote p1_t3[] = { { 0, 240, 36, 120, 100 }, { 960, 240, 40, 110, 100 } };
+        const MockMpcNote p1_t4[] = { { 0, 480, 64, 100, 100 } };
+        const MockMpcNote p1_t6[] = { { 0, 960, 52, 85, 100 } };
+
+        const MockMpcNote p2_t3[] = { { 0, 240, 36, 122, 100 }, { 480, 240, 36, 110, 100 }, { 960, 240, 40, 120, 100 } };
+        const MockMpcNote p2_t4[] = { { 0, 240, 69, 105, 100 }, { 480, 240, 67, 100, 100 } };
+        const MockMpcNote p2_t5[] = { { 0, 480, 40, 115, 100 }, { 1920, 480, 45, 110, 100 } };
+        const MockMpcNote p2_t6[] = { { 0, 960, 57, 90, 100 }, { 1920, 960, 55, 88, 100 } };
+
+        const MockMpcNote p3_t3[] = { { 0, 240, 36, 118, 100 }, { 1440, 240, 44, 90, 100 } };
+        const MockMpcNote p3_t4[] = { { 0, 240, 71, 100, 100 }, { 720, 240, 69, 98, 100 } };
+        const MockMpcNote p3_t5[] = { { 0, 480, 43, 108, 100 } };
+        const MockMpcNote p3_t6[] = { { 0, 960, 59, 86, 100 } };
+
+        /* P4 reuses P2's exact drums (col 2) and bass (col 4), with new melody (col 3) & pads (col 5). */
+        const MockMpcNote p4_t4[] = { { 0, 240, 76, 110, 100 }, { 240, 240, 74, 104, 100 }, { 480, 240, 72, 102, 100 } };
+        const MockMpcNote p4_t6[] = { { 0, 960, 60, 92, 100 }, { 1920, 960, 64, 90, 100 } };
+
+        NativeMock nm;
+        memset(&nm, 0, sizeof nm);
+        pthread_mutex_init(&nm.mu, NULL);
+        nm.epoch = 5; nm.rev = 1; nm.len_ticks = 15360; nm.multi_col = 1; nm.report_loop_len = 1;
+        nm.track_count = 6;
+        nm.tracks[0] = (MockMpcTrack){ 0, "plugin", "Plugin 001", "TrackBoy" };
+        nm.tracks[1] = (MockMpcTrack){ 1, "plugin", "Tributary", "Tributary" };
+        nm.tracks[2] = (MockMpcTrack){ 2, "midi",   "MIDI 001", "" };
+        nm.tracks[3] = (MockMpcTrack){ 3, "plugin", "Phase Mel", "Phase" };
+        nm.tracks[4] = (MockMpcTrack){ 4, "plugin", "Twenty Bass", "Twenty" };
+        nm.tracks[5] = (MockMpcTrack){ 5, "plugin", "Phase Pads", "Phase" };
+        for (int c = 1; c < 6; ++c) nm.col_len_ticks[c] = 15360;
+        memcpy(nm.col_notes[2], p1_t3, sizeof p1_t3); nm.col_count[2] = 2;
+        memcpy(nm.col_notes[3], p1_t4, sizeof p1_t4); nm.col_count[3] = 1;
+        memcpy(nm.col_notes[5], p1_t6, sizeof p1_t6); nm.col_count[5] = 1;
+        snprintf(nm.path, sizeof nm.path, "/tmp/tb_host_p1e_%d.sock", (int)getpid());
+        unlink(nm.path);
+        nm.lfd = socket(AF_UNIX, SOCK_STREAM, 0); CHECK(nm.lfd >= 0);
+        struct sockaddr_un sa; memset(&sa, 0, sizeof sa);
+        sa.sun_family = AF_UNIX; snprintf(sa.sun_path, sizeof sa.sun_path, "%s", nm.path);
+        CHECK(bind(nm.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(nm.lfd, 4) == 0);
+        struct timeval tv = { 0, 50000 };
+        setsockopt(nm.lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        pthread_t th; CHECK(pthread_create(&th, NULL, native_mock_main, &nm) == 0);
+        setenv("TB_MPC_EXT_SOCK", nm.path, 1);
+
+        fx = VSTPluginMain(master); CHECK(fx);
+        wait_display(fx, "port_status", "Tributary [PLG] [P1]");
+
+        /* Helper lambda-style macro: pump process() so poller + sync_mpc_ext settle. */
+        #define P1E_SETTLE(n) do { \
+            for (int _t = 0; _t < (n); ++_t) { \
+                process(fx); \
+                struct timespec _ts = { 0, 20000000L }; \
+                nanosleep(&_ts, NULL); \
+            } \
+        } while (0)
+
+        /* Switch P1 -> P2 (fresh empty slot), settle, write P2 externally (4 tracks). */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[2], p2_t3, sizeof p2_t3); nm.col_count[2] = 3;
+            memcpy(nm.col_notes[3], p2_t4, sizeof p2_t4); nm.col_count[3] = 2;
+            memcpy(nm.col_notes[4], p2_t5, sizeof p2_t5); nm.col_count[4] = 2;
+            memcpy(nm.col_notes[5], p2_t6, sizeof p2_t6); nm.col_count[5] = 2;
+            nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(25);
+        }
+
+        /* Switch P2 -> P3 (fresh empty slot), settle, write P3 externally (4 tracks). */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 2.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[2], p3_t3, sizeof p3_t3); nm.col_count[2] = 2;
+            memcpy(nm.col_notes[3], p3_t4, sizeof p3_t4); nm.col_count[3] = 2;
+            memcpy(nm.col_notes[4], p3_t5, sizeof p3_t5); nm.col_count[4] = 1;
+            memcpy(nm.col_notes[5], p3_t6, sizeof p3_t6); nm.col_count[5] = 1;
+            nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(25);
+        }
+
+        /* Case A: Switch P3 -> P4 (fresh empty slot), settle, write P4 one track at a time.
+         * Drums (col 2) and Bass (col 4) match P2's exact notes; Melody (col 3) & Pads (col 5) are new. */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 3.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[2], p2_t3, sizeof p2_t3); nm.col_count[2] = 3; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[3], p4_t4, sizeof p4_t4); nm.col_count[3] = 3; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[4], p2_t5, sizeof p2_t5); nm.col_count[4] = 2; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[5], p4_t6, sizeof p4_t6); nm.col_count[5] = 2; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+        }
+
+        /* Switch P4 -> P2 -> P4: ALL four tracks of P4 must survive! */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 2, p2_t3, 3);
+        nm_expect_lane(&nm, 3, p2_t4, 2);
+        nm_expect_lane(&nm, 4, p2_t5, 2);
+        nm_expect_lane(&nm, 5, p2_t6, 2);
+        P1E_SETTLE(20);
+
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 3.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 2, p2_t3, 3);
+        nm_expect_lane(&nm, 3, p4_t4, 3);
+        nm_expect_lane(&nm, 4, p2_t5, 2);
+        nm_expect_lane(&nm, 5, p4_t6, 2);
+        P1E_SETTLE(20);
+
+        /* Case B: Direct switch P2 -> P5 (fresh empty slot where native_switch_prev == P2!),
+         * write P5 one track at a time reusing P2's exact drums (col 2) & bass (col 4). */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 2, p2_t3, 3);
+        P1E_SETTLE(20);
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 4.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[2], p2_t3, sizeof p2_t3); nm.col_count[2] = 3; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[3], p4_t4, sizeof p4_t4); nm.col_count[3] = 3; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[4], p2_t5, sizeof p2_t5); nm.col_count[4] = 2; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[5], p4_t6, sizeof p4_t6); nm.col_count[5] = 2; nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            P1E_SETTLE(20);
+        }
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 3, p2_t4, 2);
+        nm_expect_lane(&nm, 5, p2_t6, 2);
+        P1E_SETTLE(20);
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 4.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 2, p2_t3, 3);
+        nm_expect_lane(&nm, 3, p4_t4, 3);
+        nm_expect_lane(&nm, 4, p2_t5, 2);
+        nm_expect_lane(&nm, 5, p4_t6, 2);
+        P1E_SETTLE(20);
+
+        /* Case C: Real MPC Undo right after P2 -> P4 (both LIFO top-track and coalesced all-track
+         * reverts) must still protect P4's bank slot with "MPC UNDO/EXT - SLOT KEPT". */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 5, p2_t6, 2);
+        P1E_SETTLE(20);
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 3.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 5, p4_t6, 2);
+        P1E_SETTLE(20);
+        /* LIFO Undo #1 reverts col 5 (highest changed col) back to P2's pads. */
+        pthread_mutex_lock(&nm.mu);
+        memcpy(nm.col_notes[5], p2_t6, sizeof p2_t6); nm.col_count[5] = 2; nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        wait_display(fx, "port_status", "MPC UNDO/EXT - SLOT KEPT");
+        /* Next Undo reverts col 3 back to P2's melody too. */
+        pthread_mutex_lock(&nm.mu);
+        memcpy(nm.col_notes[3], p2_t4, sizeof p2_t4); nm.col_count[3] = 2; nm.rev++;
+        pthread_mutex_unlock(&nm.mu);
+        P1E_SETTLE(20);
+        /* Switching away and back restores P4's full 4-track pattern intact. */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 3, p2_t4, 2);
+        nm_expect_lane(&nm, 5, p2_t6, 2);
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 3.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+        }
+        nm_expect_lane(&nm, 2, p2_t3, 3);
+        nm_expect_lane(&nm, 3, p4_t4, 3);
+        nm_expect_lane(&nm, 4, p2_t5, 2);
+        nm_expect_lane(&nm, 5, p4_t6, 2);
+
+        /* Case D: Coalesced MPC Undo right after switching P2 -> fresh empty P6 must keep P6 empty. */
+        {
+            uint32_t r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 5.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            pthread_mutex_lock(&nm.mu);
+            memcpy(nm.col_notes[2], p2_t3, sizeof p2_t3); nm.col_count[2] = 3;
+            memcpy(nm.col_notes[3], p2_t4, sizeof p2_t4); nm.col_count[3] = 2;
+            memcpy(nm.col_notes[4], p2_t5, sizeof p2_t5); nm.col_count[4] = 2;
+            memcpy(nm.col_notes[5], p2_t6, sizeof p2_t6); nm.col_count[5] = 2;
+            nm.rev++;
+            pthread_mutex_unlock(&nm.mu);
+            wait_display(fx, "port_status", "MPC UNDO/EXT - SLOT KEPT");
+            r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 1.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            P1E_SETTLE(20);
+            r0 = nm_rev(&nm);
+            fx->setParameter(fx, param("pattern"), 5.0f / 7.0f);
+            CHECK(nm_wait_rev_ge(&nm, r0 + 5));
+            nm_expect_lane(&nm, 2, NULL, 0);
+            nm_expect_lane(&nm, 3, NULL, 0);
+            nm_expect_lane(&nm, 4, NULL, 0);
+            nm_expect_lane(&nm, 5, NULL, 0);
+        }
+
+        #undef P1E_SETTLE
+
+        fx->dispatcher(fx, 1, 0, 0, NULL, 0);
+        atomic_store(&nm.stop, 1); shutdown(nm.lfd, SHUT_RDWR); close(nm.lfd);
+        pthread_join(th, NULL); unlink(nm.path); unsetenv("TB_MPC_EXT_SOCK");
+        pthread_mutex_destroy(&nm.mu);
+    }
+
     /* P2 (1): NATIVE/MIDI mode switch, state persistence (|MODE=MIDI only in MIDI mode),
      * zero bridge writes in MIDI mode, and no bank wipe or blind push on Native->MIDI->Native. */
     {

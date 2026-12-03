@@ -145,8 +145,11 @@ typedef struct {
     int native_bank_restored;
     uint32_t native_bank_epoch;
     char native_bank_project[48];
-    uint32_t native_switch_cols;     /* columns written by the last switch, until edited or externally replaced */
-    uint32_t native_switch_reverted; /* subset of native_switch_cols already seen reverted by MPC Undo */
+    uint32_t native_switch_cols;         /* columns written by the last switch, until edited or externally replaced */
+    uint32_t native_switch_changed_cols; /* subset of native_switch_cols whose live clip visibly changed on switch */
+    uint32_t native_switch_settled;      /* subset of native_switch_cols whose post-switch readback matched bank */
+    uint32_t native_switch_reverted;     /* subset of native_switch_cols already seen reverted by MPC Undo */
+    int      native_switch_edited;       /* 1 once any TrackBoy or novel external edit happened after the switch */
     NativePatternSlot native_switch_prev; /* live Row 0 lanes right before the last native_push_slot */
     int native_skip_capture;
     int native_saved_slot;
@@ -662,7 +665,10 @@ static void native_capture_slot(Adapter *s, int slot) {
 
 static void native_clear_switch_guard(Adapter *s) {
     s->native_switch_cols = 0;
+    s->native_switch_changed_cols = 0;
+    s->native_switch_settled = 0;
     s->native_switch_reverted = 0;
+    s->native_switch_edited = 0;
     memset(&s->native_switch_prev, 0, sizeof s->native_switch_prev);
 }
 
@@ -670,7 +676,10 @@ static void native_mark_edited(Adapter *s, int track) {
     if (track >= 0 && (uint32_t)track < s->mpc_snap.lane_count) {
         uint32_t bit = native_col_bit(s->mpc_snap.lane[track].mpc_col);
         s->native_switch_cols &= ~bit;
+        s->native_switch_changed_cols &= ~bit;
+        s->native_switch_settled &= ~bit;
         s->native_switch_reverted &= ~bit;
+        s->native_switch_edited = 1;
     }
     s->native_bank_restored = 0;
     int slot = s->engine.active_slot;
@@ -768,9 +777,8 @@ static int native_lane_matches_ref(const TbMpcLane *live, const TbMpcLane *bank_
     return 0;
 }
 
-/* Return 1 when a post-switch live Row 0 change looks like an MPC Undo or
- * rejected switch (reverting to the pre-switch clip or another bank slot),
- * and 0 when it is a novel external edit (e.g. write-notes or MPC Grid Edit). */
+/* Return 1 when a post-switch live Row 0 change matches the pre-switch clip
+ * (or, once an undo sequence is already underway, an earlier bank slot). */
 static int native_lane_is_switch_revert(const Adapter *s, const TbMpcLane *live,
                                         const TbMpcLane *bank_lane, uint32_t col_bit) {
     int prev_idx = native_slot_lane_idx(&s->native_switch_prev, live->mpc_col);
@@ -778,6 +786,7 @@ static int native_lane_is_switch_revert(const Adapter *s, const TbMpcLane *live,
         native_lane_matches_ref(live, bank_lane, &s->native_switch_prev.lane[prev_idx], 1)) {
         return 1;
     }
+    if (!s->native_switch_reverted) return 0;
     int allow_empty = (s->native_switch_reverted & col_bit) != 0;
     for (int sl = 0; sl < TB_PATTERNS; ++sl) {
         if (sl == s->engine.active_slot || !s->native_slots[sl].initialized) continue;
@@ -790,19 +799,38 @@ static int native_lane_is_switch_revert(const Adapter *s, const TbMpcLane *live,
     return 0;
 }
 
+/* native_push_slot() pushes tracks in ascending mpc_col order, so MPC's LIFO
+ * Undo stack cannot revert mpc_col while a higher switch-changed column still
+ * matches the active slot's bank. */
+static int native_lifo_higher_col_intact(const Adapter *s, const TbMpcExtSnap *fresh,
+                                         const NativePatternSlot *cur, uint32_t mpc_col) {
+    for (uint32_t h = mpc_col + 1u; h < 32u; ++h) {
+        if (!(s->native_switch_changed_cols & native_col_bit(h))) continue;
+        const TbMpcLane *hl = native_snap_lane(fresh, h);
+        if (!hl || !hl->valid || hl->view_only) continue;
+        int bidx = native_slot_lane_idx(cur, h);
+        if (bidx < 0 || cur->lane[bidx].view_only) continue;
+        if (native_lane_equal(hl, &cur->lane[bidx])) return 1;
+    }
+    return 0;
+}
+
 /* Inspect post-switch columns against fresh Row 0 readback.
- * Novel external edits clear the column's guard bit so native_capture_slot()
- * adopts them; reverts to the pre-switch clip or another bank slot keep the
- * guard bit and return 1 when a newly observed revert should notify the user. */
+ * Novel external edits (and external writes reusing an earlier slot's clip
+ * that cannot be a LIFO MPC Undo) clear the column's guard bit so
+ * native_capture_slot() adopts them; rejected switches and LIFO MPC Undos
+ * keep the guard bit and return 1 to notify the user. */
 static int native_reconcile_switch_guard(Adapter *s, const TbMpcExtSnap *fresh) {
     if (!s->native_switch_cols) return 0;
     const NativePatternSlot *cur = &s->native_slots[s->engine.active_slot];
     int notify_revert = 0;
+    uint32_t candidate_reverts = 0;
     for (uint32_t i = 0; i < s->mpc_snap.lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
         const TbMpcLane *prev_live = &s->mpc_snap.lane[i];
         if (!prev_live->valid || !(s->native_switch_cols & native_col_bit(prev_live->mpc_col))) continue;
         if (!native_snap_lane(fresh, prev_live->mpc_col)) notify_revert = 1;
     }
+    /* Pass 1: mark settled columns and immediately accept clearly novel edits. */
     for (uint32_t i = 0; i < fresh->lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
         const TbMpcLane *live = &fresh->lane[i];
         if (!live->valid) continue;
@@ -813,16 +841,43 @@ static int native_reconcile_switch_guard(Adapter *s, const TbMpcExtSnap *fresh) 
         int bank_idx = native_slot_lane_idx(cur, live->mpc_col);
         const TbMpcLane *bank_lane = bank_idx >= 0 ? &cur->lane[bank_idx] : NULL;
         if (bank_lane && !bank_lane->view_only && native_lane_equal(live, bank_lane)) {
+            s->native_switch_settled |= bit;
             s->native_switch_reverted &= ~bit;
             continue;
         }
         if (prev_live && native_lane_equal(prev_live, live)) continue;
         if (native_lane_is_switch_revert(s, live, bank_lane, bit)) {
+            candidate_reverts |= bit;
+        } else {
+            s->native_switch_cols &= ~bit;
+            s->native_switch_changed_cols &= ~bit;
+            s->native_switch_settled &= ~bit;
+            s->native_switch_reverted &= ~bit;
+            s->native_switch_edited = 1;
+        }
+    }
+    /* Pass 2: verify candidate reverts against rejected-switch and Undo rules. */
+    for (uint32_t i = 0; candidate_reverts && i < fresh->lane_count && i < TB_MPC_EXT_MAX_COLS; ++i) {
+        const TbMpcLane *live = &fresh->lane[i];
+        if (!live->valid) continue;
+        uint32_t bit = native_col_bit(live->mpc_col);
+        if (!(candidate_reverts & bit)) continue;
+        int bank_idx = native_slot_lane_idx(cur, live->mpc_col);
+        const TbMpcLane *bank_lane = bank_idx >= 0 ? &cur->lane[bank_idx] : NULL;
+        int bank_empty = !bank_lane || !bank_lane->valid || native_lane_is_empty(bank_lane);
+        int is_rejected = !(s->native_switch_settled & bit);
+        int is_undo = !s->native_switch_edited &&
+                      (s->native_switch_changed_cols & bit) &&
+                      (!bank_empty || !native_lifo_higher_col_intact(s, fresh, cur, live->mpc_col));
+        if (is_rejected || is_undo) {
             s->native_switch_reverted |= bit;
             notify_revert = 1;
         } else {
             s->native_switch_cols &= ~bit;
+            s->native_switch_changed_cols &= ~bit;
+            s->native_switch_settled &= ~bit;
             s->native_switch_reverted &= ~bit;
+            s->native_switch_edited = 1;
         }
     }
     return notify_revert;
@@ -1341,6 +1396,7 @@ static void native_push_slot(Adapter *s, int slot) {
     uint8_t slot_def_len = native_slot_default_len(dst, s->cursor_mpc_col);
     TbMpcRawNote *raw = s->scratch_raw;
     uint32_t switched_cols = 0;
+    uint32_t changed_cols = 0;
     /* Snapshot pre-switch live Row 0 lanes so post-switch MPC Undo or rejected
      * writes can be distinguished from novel external edits (e.g. write-notes). */
     memset(&s->native_switch_prev, 0, sizeof s->native_switch_prev);
@@ -1353,6 +1409,7 @@ static void native_push_slot(Adapter *s, int slot) {
     for (uint32_t t = 0; t < s->mpc_snap.lane_count; ++t) {
         TbMpcLane *live = &s->mpc_snap.lane[t];
         if (!native_lane_editable(s, live, 0)) continue;
+        TbMpcLane prev_copy = *live;
         uint8_t prev_len = live->length;
         int idx = native_slot_lane_idx(dst, live->mpc_col);
         if (idx >= 0) {
@@ -1374,10 +1431,15 @@ static void native_push_slot(Adapter *s, int slot) {
         uint32_t cnt = native_lane_to_raw(live, raw, TB_MPC_EXT_MAX_NOTES);
         (void)tb_mpc_ext_queue_replace_clip(&s->mpc_ext, live->mpc_col, 0u,
                                             s->mpc_snap.epoch, 0, (int64_t)TB_MPC_EXT_MAX_STEPS * 240, raw, cnt);
-        switched_cols |= native_col_bit(live->mpc_col);
+        uint32_t col_bit = native_col_bit(live->mpc_col);
+        switched_cols |= col_bit;
+        if (!native_lane_equal(&prev_copy, live)) changed_cols |= col_bit;
     }
     s->native_switch_cols = 0;
+    s->native_switch_changed_cols = 0;
+    s->native_switch_settled = 0;
     s->native_switch_reverted = 0;
+    s->native_switch_edited = 0;
     s->native_skip_capture = 0;
     s->native_bank_restored = 0;
     if (s->ext_ui_hooks && s->ext_ui_hooks->on_native_sync) {
@@ -1386,6 +1448,7 @@ static void native_push_slot(Adapter *s, int slot) {
     }
     native_capture_slot(s, slot);
     s->native_switch_cols = switched_cols;
+    s->native_switch_changed_cols = changed_cols;
     s->changed |= CHANGED_ALL;
 }
 
