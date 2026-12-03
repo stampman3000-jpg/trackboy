@@ -14,5 +14,13 @@
     "firmware": "3.10.1.12",
     "date": "2026-12-03",
     "notes": "Gen1 only. Firmware build 3.10.1.12, Build ID 851d050eb03ce0b8663aaa572b2599813cbf53d4. Asset TrackBoy-1.1.0-mpc-armv7.zip sha256 6f5b760dbcc32ed3f816881cf60a13795d676333c3615064f3a9fff9b006bf35 (VST/trackboy-arm32.so md5 054a4d887cd8fcbb12f938c2cda74ffe, the exact binary run on the MPC One). Tested by Stampman3000 on an MPC One with a wired USB keyboard and Clip Bridge 1.3.0: notes and editing shortcuts, the focus gate in naming screens and dialogs, Space play/stop, and saved pattern banks across save/reload. Bluetooth keyboards and aarch64/Gen2 not tested on hardware."
+  },
+  {
+    "id": "trackboy",
+    "version": "1.1.1",
+    "device": "MPC One",
+    "firmware": "3.10.1.12",
+    "date": "2026-12-03",
+    "notes": "Gen1 only. Firmware build 3.10.1.12, Build ID 851d050eb03ce0b8663aaa572b2599813cbf53d4. Asset TrackBoy-1.1.1-mpc-armv7.zip sha256 cc5a760529b7be989ddd8d5014fc92f8271c6a0c1da217ee6e6ed277f0a38cbe (VST/trackboy-arm32.so md5 c7bd54d84b9f1588c56c35bb068fa84c, the exact binary run on the MPC One). Tested by Stampman3000 on an MPC One: external edits, overdubs and bridge writes after a pattern switch are kept in that pattern; USB keyboard support from 1.1.0 unchanged (needs Clip Bridge 1.3.0). aarch64/Gen2 not tested on hardware."
   }
 ]
