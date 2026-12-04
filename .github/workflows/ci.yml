@@ -1,0 +1,88 @@
+name: CI
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and check packages
+    runs-on: ubuntu-latest
+    env:
+      MPC_VST_REV: a409770a3b61402877ca384c97c40934104be2fe
+      OPEN_MPC_REV: ae79864450f820d5af8d365cce976b0a6c7fdfb6
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpc-ci-deps/mpc-vst/.git
+          key: open-mpc-git-${{ env.MPC_VST_REV }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpc-ci-deps/open-mpc/.git
+          key: open-mpc-git-${{ env.OPEN_MPC_REV }}
+
+      - name: Check out the pinned wrapper and packaging tools
+        shell: bash
+        run: |
+          checkout_pin() {
+            local checkout="$1" rev="$2"
+            mkdir -p "$checkout"
+            git -C "$checkout" init --quiet
+            if ! git -C "$checkout" cat-file -e "$rev^{commit}" 2>/dev/null; then
+              git -C "$checkout" fetch --depth=1 --no-tags https://github.com/open-mpc/mpc-vst-plugins.git "$rev"
+            fi
+            git -C "$checkout" checkout --quiet --force --detach "$rev"
+          }
+          mpc_vst="$RUNNER_TEMP/mpc-ci-deps/mpc-vst"
+          open_mpc="$RUNNER_TEMP/mpc-ci-deps/open-mpc"
+          # The loop patch needs the wrapper pin. Staging needs the catalogue tools pin.
+          checkout_pin "$mpc_vst" "$MPC_VST_REV"
+          checkout_pin "$open_mpc" "$OPEN_MPC_REV"
+          echo "MPC_VST=$mpc_vst" >> "$GITHUB_ENV"
+          echo "OPEN_MPC=$open_mpc" >> "$GITHUB_ENV"
+
+      - name: Run host tests
+        run: |
+          make test
+          make host-test
+
+      - name: Install Pillow for the skin build
+        run: |
+          trackboy_venv="$RUNNER_TEMP/trackboy-ci-venv"
+          python3 -m venv "$trackboy_venv"
+          "$trackboy_venv/bin/python3" -m pip install Pillow
+          echo "$trackboy_venv/bin" >> "$GITHUB_PATH"
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm,arm64
+
+      - name: Build ARMv7 and AArch64
+        run: ./mpc/build.sh
+
+      - name: Run skin tests
+        run: python3 tests/test_skin.py
+
+      - name: Package catalogue zips and check releases
+        run: python3 mpc/ci_release_check.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-trackboy-${{ github.sha }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7

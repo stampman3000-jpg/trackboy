@@ -1,5 +1,7 @@
 # TrackBoy
 
+[![CI](https://github.com/stampman3000-jpg/trackboy/actions/workflows/ci.yml/badge.svg)](https://github.com/stampman3000-jpg/trackboy/actions/workflows/ci.yml)
+
 TrackBoy is a tracker-style sequencer plugin for Akai MPC, running on MPC OS 3.10.1. It is a VST2 instrument built on the [open-mpc plugin SDK](https://github.com/open-mpc/mpc-vst-plugins).
 
 On its own it sequences over MIDI. With the optional `mpc-clip-bridge` addin it can also read and write MPC sequence clips natively, using the MPC's own undo.
