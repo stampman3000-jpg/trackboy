@@ -18,6 +18,9 @@ Concise technical notes for future sessions maintaining the public Grid build of
 - The combined release zip (VST2 + armhf/aarch64 clip-bridge) is built with `./mpc/package_release.sh`. Set `MPC_CLIP_BRIDGE` if the addin checkout is not at `~/projects/mpc-clip-bridge-public`. `python3 mpc/stage.py --no-bridge` stages the plugin only.
 
 ## Standard Verification Commands
+
+CI runs both host test targets, builds both architectures, runs the skin tests, and uses `python3 mpc/ci_release_check.py` to validate the plugin-only workflow artifacts.
+
 ```sh
 # 1. Host unit tests (5 suites, -Wall -Wextra -Werror)
 make test
