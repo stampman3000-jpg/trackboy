@@ -498,6 +498,39 @@ def _draw_tile(w, h, kind='off'):
     return im.resize((w, h), Image.Resampling.LANCZOS)
 
 
+def _render_sounds_tile():
+    width, height = 270, 110
+    img, draw = _make_chassis(width, height, rail_top=False, rail_bot=False, bolts=False)
+    wordmark = json.loads((here / 'trackboy-wordmark.json').read_text())
+    source_width, source_height = wordmark['size']
+    logo_width = 232 * SS
+    scale = logo_width / source_width
+    mask = Image.new('L', (logo_width, round(source_height * scale)), 0)
+    logo = ImageDraw.Draw(mask)
+    for fill, outlines in ((255, wordmark['shapes']), (0, wordmark['holes'])):
+        for outline in outlines:
+            logo.polygon([(round(x * scale), round(y * scale)) for x, y in outline], fill=fill)
+    img.paste('#edf0f6', (19 * SS, 19 * SS), mask)
+    draw.text((20 * SS, 74 * SS), 'TRACKER SEQUENCER', fill='#cda9f4', font=font(11 * SS), anchor='lm')
+
+    _draw_vfd_glass(draw, 166, 53, 252, 94, accent='#b78ce6')
+    steps = (('C-3', 'G-4', '---'), ('---', '---', '---'), ('E-3', 'B-4', 'C-5'))
+    for row, cells in enumerate(steps):
+        y = 58 + row * 10
+        for column, note in enumerate(cells):
+            x = 172 + column * 25
+            selected = (row, column) == (2, 1)
+            fill = '#64438c' if selected else '#1b1d26' if row % 2 == 0 else '#101117'
+            draw.rectangle((x * SS, y * SS, (x + 24) * SS, (y + 9) * SS), fill=fill)
+            draw.text(((x + 12) * SS, (y + 5) * SS), note, font=font(9 * SS, bold=True),
+                      fill='#f1e6ff' if note != '---' else '#666778', anchor='mm')
+    return img.convert('RGB').resize((width, height), Image.Resampling.LANCZOS)
+
+
+browser_images = skin / 'browser_images'
+browser_images.mkdir(exist_ok=True)
+_render_sounds_tile().save(browser_images / 'soundsmode.png', optimize=True)
+
 # Parse layout tabs once for background generation and popup/rule splicing.
 layout = []
 tab_names = []
