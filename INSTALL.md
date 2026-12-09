@@ -1,12 +1,10 @@
 # Installing TrackBoy (`1.1.1`)
 
-TrackBoy ships as **two architecture-specific plugin zips** (matching the Open MPC portable catalog layout) plus **one optional companion bridge zip**:
+TrackBoy 1.1.1 ships as two architecture-specific plugin zips in the Open MPC portable catalogue layout. [TrackBoy 1.1.1](https://github.com/stampman3000-jpg/trackboy/releases/tag/v1.1.1)
 
 1. **`TrackBoy-1.1.1-mpc-armv7.zip`** — Gen 1 MPC (32-bit ARM: MPC One, One+, Live, Live II, X, X SE, Key 37, Key 61). Verified on Gen 1 MPC One.
 2. **`TrackBoy-1.1.1-mpc-aarch64.zip`** — Gen 2 MPC (64-bit ARM: MPC One G2, XL, Live III, Key 37 G2). Untested on hardware.
-3. **Clip Bridge** *(optional)* — Standalone native MPC clip and track addin for MPC OS `3.10.1.12`. Choose the addin zip for your MPC generation. [Clip Bridge install guide](https://github.com/stampman3000-jpg/mpc-clip-bridge#install)
-
-The plugin zips **do not bundle `mpc-clip-bridge`**. TrackBoy works standalone over MIDI without it.
+TrackBoy works standalone over MIDI. For native clip editing, get the standalone **Clip Bridge** addin for your MPC generation. [Clip Bridge install guide](https://github.com/stampman3000-jpg/mpc-clip-bridge#install)
 
 ---
 
@@ -16,9 +14,10 @@ Download the zip matching your MPC generation (`-mpc-armv7.zip` for Gen 1, `-mpc
 
 ### Option A — Drag-and-drop onto SD card / SSD (MPC OS 3.10.1+, no SSH needed)
 
-1. Copy the folder `TrackBoy-1.1.1/portable/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD inside `VST2 Plugins/`.
+1. Turn on **Enable Enhancements** and **External Plugin Support** under **Preferences → Enhancements**.
+2. Copy the folder `TrackBoy-1.1.1/portable/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD inside `VST2 Plugins/`.
    - Result: `<drive>/VST2 Plugins/Stampman3000 - VST - TrackBoy/plugin.json` (plus `Plugin Skins/`, `VST/trackboy-arm32.so` or `VST/trackboy-arm64.so`, `version.xml`, `plugin-meta.xml`, `mpc-plugin.json`).
-2. Restart MPC (or scan plugins), then add **TrackBoy** from **Instrument Plugins**.
+3. Restart MPC if needed, then add **TrackBoy** from **External VST Plugins → Stampman3000**.
 
 ### Option B — Scripted install over SSH (MPC OS 3.9.1 & 3.10.1+)
 

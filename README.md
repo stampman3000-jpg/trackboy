@@ -1,12 +1,12 @@
 # TrackBoy
 
-TrackBoy is a tracker-style sequencer plugin for Akai MPC, running on MPC OS 3.10.1. It is a VST2 instrument built on the [open-mpc plugin SDK](https://github.com/open-mpc/mpc-vst-plugins).
+Put a tracker grid on your MPC and write patterns with the pads or a USB keyboard.
 
-On its own it sequences over MIDI. With the optional `mpc-clip-bridge` addin it can also read and write MPC sequence clips natively, using the MPC's own undo.
+[Watch the TrackBoy demo](https://youtu.be/gORNSxW_34A)
 
-## Demo
+![TrackBoy's step grid on the MPC](screenshots/trackboy.png)
 
-[![TrackBoy demo](https://img.youtube.com/vi/gORNSxW_34A/hqdefault.jpg)](https://youtu.be/gORNSxW_34A)
+On its own TrackBoy sequences over MIDI. With the optional Clip Bridge addin it can also read and write MPC sequence clips directly, using the MPC's own undo.
 
 ## Features
 
@@ -21,25 +21,20 @@ On its own it sequences over MIDI. With the optional `mpc-clip-bridge` addin it 
 - Optional native clip editing through `mpc-clip-bridge`
 - Automatic MIDI fallback, with a top-bar warning banner when the bridge is not connected
 
-## Release Archives
-
-TrackBoy 1.1.1 has two catalogue-standard plugin zips, one per MPC generation. [Open MPC portable catalog format](https://github.com/open-mpc/mpc-vst-plugins)
-
-| Archive | Target | Notes |
-|---|---|---|
-| `TrackBoy-1.1.1-mpc-armv7.zip` | Gen 1 MPC (32-bit ARM: One, One+, Live, Live II, X, X SE, Key 37, Key 61) | Standalone VST2 plugin + skin (`VST/trackboy-arm32.so`). Verified on Gen 1 MPC One, including the USB keyboard. |
-| `TrackBoy-1.1.1-mpc-aarch64.zip` | Gen 2 MPC (64-bit ARM: One G2, XL, Live III, Key 37 G2) | Standalone VST2 plugin + skin (`VST/trackboy-arm64.so`). Built for Gen 2; untested on hardware. |
-
-The original Akai Force is not supported by `mpc-clip-bridge` (the bridge refuses to arm there); TrackBoy still loads and sequences over MIDI.
-
 ## Install
 
-See [INSTALL.md](INSTALL.md) for full scripted and manual instructions. In short:
+Install TrackBoy from the OpenMPC Plugin Manager or download **1.1.1**. [TrackBoy catalogue page](https://open-mpc.github.io/p/trackboy.html) · [Plugin Manager setup](https://open-mpc.github.io/install.html) · [TrackBoy 1.1.1](https://github.com/stampman3000-jpg/trackboy/releases/tag/v1.1.1)
 
-1. **Install the plugin** matching your MPC generation (`TrackBoy-1.1.1-mpc-armv7.zip` for Gen 1, `TrackBoy-1.1.1-mpc-aarch64.zip` for Gen 2):
-   - **Manual (MPC OS 3.10.1+, no SSH required):** unzip and copy `portable/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD inside `VST2 Plugins/`.
-   - **Scripted (via SSH):** copy the unpacked `TrackBoy-1.1.1/` folder to `/tmp/` on the MPC and run `sh /tmp/TrackBoy-1.1.1/install.sh`.
-2. **Optionally install Clip Bridge** (Developer Mode SSH required). Choose the standalone addin zip for your MPC generation and follow its installer instructions. Back up your projects first. [Clip Bridge install guide](https://github.com/stampman3000-jpg/mpc-clip-bridge#install)
+- **Gen1** uses `TrackBoy-1.1.1-mpc-armv7.zip`.
+- **Gen2** uses `TrackBoy-1.1.1-mpc-aarch64.zip`.
+
+For a manual install on MPC OS 3.10.1 or later, turn on **Enable Enhancements** and **External Plugin Support** in **Preferences → Enhancements**. Copy `portable/Stampman3000 - VST - TrackBoy/` into `VST2 Plugins/` at the root of your drive and load TrackBoy as an external instrument. [Manual and scripted installation](INSTALL.md)
+
+For native clip editing, install the standalone Clip Bridge addin for your generation. It needs Developer Mode SSH and a supported firmware build. Back up your projects first. [Clip Bridge install guide](https://github.com/stampman3000-jpg/mpc-clip-bridge#install)
+
+## Compatibility
+
+TrackBoy **1.1.1** was tested on a Gen1 **MPC One running MPC OS 3.10.1.12**. The Gen2 archive is built and tested offline. Gen2 hardware testing is pending. The original Akai Force runs TrackBoy in MIDI mode. [Hardware test log](tested.json)
 
 ### MIDI fallback
 
@@ -94,7 +89,7 @@ MPC_VST=/path/to/open-mpc-a409770 make host-test
 # Cross-compile both armv7 + aarch64 TrackBoy VST2 plugins and skin
 MPC_VST=/path/to/open-mpc-a40977 ./mpc/build.sh
 
-# Build all 3 release zips into dist/ and validate with catalog_check.py --catalog
+# Build and check both catalogue zips plus the optional local bridge bundle
 MPC_VST=/path/to/open-mpc-a40977 \
 OPEN_MPC=/path/to/open-mpc-main \
 MPC_CLIP_BRIDGE=/path/to/mpc-clip-bridge \
@@ -135,3 +130,11 @@ A small optional Mac helper in `mac_keyboard/` can still type into the grid thro
 ## Licence
 
 TrackBoy is released under the MIT License. See [LICENSE](LICENSE). Third-party components keep their own licences.
+
+If you make a tune with TrackBoy, you can [buy me a coffee](https://paypal.me/johnnybarter1).
+
+## More from Stampman3000
+
+- **Instruments** — [Twenty](https://github.com/stampman3000-jpg/twenty) ([catalogue](https://open-mpc.github.io/p/twenty.html)), [Phase](https://github.com/stampman3000-jpg/phase) ([catalogue](https://open-mpc.github.io/p/phase.html)), [OP3000](https://github.com/stampman3000-jpg/op3000) ([catalogue](https://open-mpc.github.io/p/op3000.html)), [Sidboy](https://github.com/stampman3000-jpg/sidboy) ([catalogue](https://open-mpc.github.io/p/sidboy.html)), [Resonator](https://github.com/stampman3000-jpg/mpc-resonator) ([catalogue](https://open-mpc.github.io/p/resonator.html))
+- **Effects and recording** — [Twenty FX](https://github.com/stampman3000-jpg/twenty) ([catalogue](https://open-mpc.github.io/p/twenty-fx.html)), [Voxman](https://github.com/stampman3000-jpg/voxman) ([catalogue](https://open-mpc.github.io/p/voxman.html)), [Voxboy](https://github.com/stampman3000-jpg/voxman) ([catalogue](https://open-mpc.github.io/p/voxboy.html)), [Tributary](https://github.com/stampman3000-jpg/mpc-tributary) ([catalogue](https://open-mpc.github.io/p/tributary.html)), [Stream](https://github.com/stampman3000-jpg/mpc-stream) ([catalogue](https://open-mpc.github.io/p/stream.html)), [Recorder](https://github.com/stampman3000-jpg/mpc-recorder) ([catalogue](https://open-mpc.github.io/p/recorder.html))
+- **Sequencing and clips** — [Groover](https://github.com/stampman3000-jpg/groover) ([catalogue](https://open-mpc.github.io/p/groover.html)), [MPC Clip Bridge](https://github.com/stampman3000-jpg/mpc-clip-bridge) ([catalogue](https://open-mpc.github.io/p/clip-bridge.html))

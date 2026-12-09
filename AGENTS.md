@@ -13,25 +13,23 @@ Concise technical notes for future sessions maintaining the public Grid build of
 - **Scales:** `TB_SCALE_RYTM = 6` (`16..27`, `E-1..D#0`) and `TB_SCALE_MPC_DRUMS = 7` (`36..51`, `C1..D#2` Bank A Pads A01–A16). Existing saved banks keep `RYTM` at index 6 for full backward compatibility.
 
 ## SDK and Builds
-- **Pinned Open MPC VST SDK:** Clone `open-mpc/mpc-vst-plugins` at commit `a409770a3b61402877ca384c97c40934104be2fe` (cached at `/tmp/open-mpc-vst-plugins`) and pass `MPC_VST=/tmp/open-mpc-vst-plugins`. Do NOT use older mirrors incompatible with `mpc/vst2-loop.patch`.
+- Point `MPC_VST` at Open MPC commit `a409770a3b61402877ca384c97c40934104be2fe` for the build and wrapper patch. Use an Open MPC `main` checkout in `OPEN_MPC` for current catalogue tools. [Open MPC source](https://github.com/open-mpc/mpc-vst-plugins)
 - `./mpc/build.sh` copies the VST2 wrapper into `mpc/build/` and applies `mpc/vst2-loop.patch` there; it does not modify the SDK checkout.
-- The combined release zip (VST2 + armhf/aarch64 clip-bridge) is built with `./mpc/package_release.sh`. Set `MPC_CLIP_BRIDGE` if the addin checkout is not at `~/projects/mpc-clip-bridge-public`. `python3 mpc/stage.py --no-bridge` stages the plugin only.
+- `python3 mpc/stage.py --no-bridge` stages the plugin without the optional native bridge. Use the public Clip Bridge checkout for local integration testing.
 
 ## Standard Verification Commands
+
 ```sh
-# 1. Host unit tests (5 suites, -Wall -Wextra -Werror)
+# Host unit tests
 make test
 
-# 2. VST2 + fake ALSA host integration tests
-MPC_VST=/tmp/open-mpc-vst-plugins make host-test
+# VST2 and fake ALSA host integration
+MPC_VST=/path/to/open-mpc-pinned make host-test
 
-# 3. ARM32 VST2 + skin check + skin tests + stage
-MPC_VST=/tmp/open-mpc-vst-plugins ./mpc/build.sh
+# Build both arms, check the skin and stage the plugin
+MPC_VST=/path/to/open-mpc-pinned ./mpc/build.sh
 python3 tests/test_skin.py
-python3 mpc/stage.py
-
-# 4. Combined release zip (plugin + clip-bridge)
-MPC_VST=/tmp/open-mpc-vst-plugins MPC_CLIP_BRIDGE=~/projects/mpc-clip-bridge-public ./mpc/package_release.sh
+python3 mpc/stage.py --no-bridge
 ```
 
 ## Skin & Packaging Gotchas
@@ -39,13 +37,17 @@ MPC_VST=/tmp/open-mpc-vst-plugins MPC_CLIP_BRIDGE=~/projects/mpc-clip-bridge-pub
 - **`mpc/skin_post.py`:**
   - Any new Grid bottom-bar button MUST be added to the `acceptsHWFocus = 'No'` allowlist (`COPY`, `PASTE`, `UNDO`, `REDO`, `CLR STEP`, `CLEAR TRACK`) or it will steal data-wheel focus and fail `tests/test_skin.py`.
   - `button_labels` uses `(key, label)` tuples (not a `key`-only dict) so two buttons sharing a key (e.g. `clear` on Step Popup `"REST"` and Grid `"CLR STEP"`) both receive 2x-supersampled artwork.
-- **MPC deployment (`<mpc-ip>`):**
-  - Plugin folder: `/media/EOS_DIGITAL/VST2 Plugins/Stampman3000 - VST - TrackBoy/` (SD card is FAT/exFAT: use `tar --no-same-owner --no-same-permissions`).
-  - Back up the installed plugin before overwriting `.so` or `Plugin Skins/`.
-  - `sync && systemctl restart acvs` after deploying.
+- Before packaging, confirm `mpc/skin_post.py` produced a current 270 × 110 PNG at `Plugin Skins/browser_images/soundsmode.png`. Generate and commit a matching tile change if the tile is missing or stale. Verify it in both zips. Keep tile-only fixes out of releases and catalogue PRs.
+
+## Packaging and releases
+
+Run `./mpc/package_release.sh` with `MPC_VST`, `OPEN_MPC` and `MPC_CLIP_BRIDGE` pointing at the pinned wrapper, current catalogue tools and public bridge sources. It builds and checks one TrackBoy catalogue zip per architecture in `dist/`, plus a local companion bundle. Published TrackBoy zips carry the plugin, and the optional addin ships from the Clip Bridge repo. [Installation guide](INSTALL.md)
+
+- For folder-only MPC deploy zips, archive the staged plugin folder at the root. Use only `file32` for Gen1 and only `file64` for Gen2. Keep numeric `X.Y.Z` and UID `TBG2` in `plugin.json`. Exclude `.sh` and `.DS_Store`. Use `pluginList-arm-64bit` for Gen2 legacy registration.
+- Catalogue releases require public source, documented build flags, both builds and a tag at the build commit. Record completed hardware runs in `tested.json`. Keep old release zips intact and ship any fix as a new version.
 
 ## Rules
 - Commit as Stampman3000 `<stampman3000@gmail.com>`.
-- Never commit `build/`, `*.so`, `*.zip`, or other build outputs.
+- Keep private files, home paths, LAN IPs, `build/`, `dist/`, binaries and zips out of git.
 - Do not touch `drumgrid/` (that tree lives in the clip-bridge checkout and stays untracked).
-- Ask before deploying to an MPC (ssh/scp/install), and before any git push, remotes, or releases.
+- Ask Johnny before any MPC access, push, remote change, tag, release, PR or other public action.
