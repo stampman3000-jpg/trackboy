@@ -2,8 +2,7 @@
 
 ## 1.2.0
 
-- Increased Grid and popup text, buttons and stepper touch targets.
-- Added a Track Edit icon and kept the 16-row tracker view.
+- Added a 64 × 64 Track Edit icon on the MPC Main screen (keeping the 1.1.1 Grid, Guide, and popup screen layout).
 
 ## 1.1.1 — 2026-12-03
 

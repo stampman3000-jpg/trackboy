@@ -33,7 +33,7 @@ python3 mpc/stage.py --no-bridge
 ```
 
 ## Skin & Packaging Gotchas
-- TrackBoy 1.2.0 enlarges Grid and popup controls and generates a 64 × 64 Track Edit icon alongside the Sounds tile.
+- TrackBoy 1.2.0 keeps the 1.1.1 Grid and popup layout and generates a 64 × 64 Track Edit icon alongside the Sounds tile.
 - **`mpc/params.lock` is append-only:** Never reorder existing VST parameter keys (MPC binds automation by index).
 - **`mpc/skin_post.py`:**
   - Any new Grid bottom-bar button MUST be added to the `acceptsHWFocus = 'No'` allowlist (`COPY`, `PASTE`, `UNDO`, `REDO`, `CLR STEP`, `CLEAR TRACK`) or it will steal data-wheel focus and fail `tests/test_skin.py`.

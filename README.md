@@ -21,7 +21,7 @@ On its own TrackBoy sequences over MIDI. With the optional Clip Bridge addin it 
 - Optional native clip editing through `mpc-clip-bridge`
 - Automatic MIDI fallback, with a top-bar warning banner when the bridge is not connected
 
-TrackBoy 1.2.0 has larger Grid, Guide and popup text and controls, plus a Track Edit icon on the MPC Main screen.
+TrackBoy 1.2.0 adds a Track Edit icon on the MPC Main screen while keeping the 1.1.1 Grid, Guide and popup layout.
 
 ## Install
 
