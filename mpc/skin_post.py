@@ -123,7 +123,7 @@ def _draw_stripes(draw, x, y, height=18, colors=('#5bc8af', '#b78ce6', '#e9a94f'
 
 
 def _draw_card(draw, x, y, x2, y2, title=None, accent='orchid', header_h=24, fill='#121317', compact=False,
-               title_size=11.5):
+               title_size=22):
     """Draw a beveled module card with optional header band or compact corner-stripe badge (1x coords)."""
     X, Y, X2, Y2 = x * SS, y * SS, x2 * SS, y2 * SS
     rad = 6 * SS
@@ -135,8 +135,8 @@ def _draw_card(draw, x, y, x2, y2, title=None, accent='orchid', header_h=24, fil
         col, hi, _ = ACCENTS[accent]
         if compact:
             _draw_stripes(draw, X + 9 * SS, Y + 5 * SS, height=9 * SS, colors=(col, hi, col))
-            draw.text((X + 35 * SS, Y + 9.5 * SS), title.upper(), fill='#d6dae4',
-                      font=font(9.5 * SS, bold=True), anchor='lm')
+            draw.text((X + 35 * SS, Y + 12 * SS), title.upper(), fill='#d6dae4',
+                      font=font(22 * SS, bold=True), anchor='lm')
         else:
             hh = header_h * SS
             draw.rounded_rectangle((X + 2, Y + 2, X2 - 2, Y + hh), radius=max(4, rad - 2), fill='#191b22')
@@ -195,7 +195,7 @@ def _paint_fields_2x(draw, widgets, x0=0, y0=0, include_selected=False):
             w, h = int(field['w']), int(field['h'])
             _well(draw, x - w // 2, y - h // 2, w, h, scanlines=True, stepper_cap=(kind == 'stepper'))
         elif kind == 'text' and 'gate' not in field:
-            size = round((10 + float(field.get('size', '1.5')) * 3) * SS)
+            size = 22 * SS
             draw.text((x * SS, y * SS), field['label'], fill='#' + field.get('color', 'e8ebf2'),
                       font=font(size), anchor='mm')
 
@@ -212,7 +212,7 @@ def _render_grid_faceplate(widgets):
     # Recessed header badge under TrackBoy
     draw.rounded_rectangle((16 * SS, 3 * SS, 204 * SS, 24 * SS), radius=4 * SS, fill='#0d0e12', outline='#383545', width=2)
     _draw_stripes(draw, 24 * SS, 7 * SS, height=12 * SS)
-    draw.text((124 * SS, 13 * SS), 'TRACKBOY', fill='#f2f4f8', font=font(14 * SS, bold=True), anchor='mm')
+    draw.text((124 * SS, 13 * SS), 'TRACKBOY', fill='#f2f4f8', font=font(22 * SS, bold=True), anchor='mm')
 
     # Shortcut hint pills on top bar
     draw.rounded_rectangle((360 * SS, 4 * SS, 710 * SS, 23 * SS), radius=4 * SS, fill='#0d0e12', outline='#262932', width=2)
@@ -221,13 +221,13 @@ def _render_grid_faceplate(widgets):
         if kind == 'text' and int(field['cy']) == 99 and field['label'] not in ('TrackerBoy', 'TrackBoy'):
             x = int(field['cx']) * SS
             y = (int(field['cy']) - 86) * SS
-            size = round((10 + float(field.get('size', '1.1')) * 3) * SS)
+            size = 22 * SS
             draw.text((x, y), field['label'], fill='#aeb3c0', font=font(size), anchor='mm')
 
     # Grid bezel & left step row gutter (y = 28..460)
     draw.rounded_rectangle((12 * SS, 28 * SS, 1268 * SS, 461 * SS), radius=5 * SS, fill='#08090c', outline='#2b2e37', width=2)
     draw.rectangle((16 * SS, 30 * SS, 64 * SS, 55 * SS), fill='#171920', outline='#2a2d36', width=1)
-    draw.text((40 * SS, 42 * SS), 'ROW', fill='#9da3b2', font=font(10.5 * SS, bold=True), anchor='mm')
+    draw.text((40 * SS, 42 * SS), 'ROW', fill='#9da3b2', font=font(22 * SS, bold=True), anchor='mm')
     for row in range(16):
         ry = 60 + row * 25
         fill = '#15171d' if row % 4 == 0 else '#0d0e12'
@@ -237,15 +237,15 @@ def _render_grid_faceplate(widgets):
 
     # Lower hardware bays (y = 461..598)
     # 1. Track Route / Out module (left)
-    _draw_card(draw, 16, 461, 544, 523, fill='#121317')
+    _draw_card(draw, 16, 461, 550, 540, fill='#121317')
     _draw_vfd_glass(draw, 22, 464, 538, 483, accent='#293b37', scanlines=False)
-    draw.rounded_rectangle((22 * SS, 487 * SS, 102 * SS, 520 * SS), radius=4 * SS, fill='#0c1b18', outline='#429684', width=2)
-    draw.text((62 * SS, 498 * SS), 'TRACK', fill='#7ce0c8', font=font(9.5 * SS, bold=True), anchor='mm')
-    draw.text((62 * SS, 511 * SS), 'MIDI OUT', fill='#dcf8f0', font=font(9.5 * SS, bold=True), anchor='mm')
+    draw.rounded_rectangle((17 * SS, 487 * SS, 106 * SS, 536 * SS), radius=4 * SS, fill='#0c1b18', outline='#429684', width=2)
+    draw.text((62 * SS, 499 * SS), 'TRACK', fill='#7ce0c8', font=font(22 * SS, bold=True), anchor='mm')
+    draw.text((62 * SS, 522 * SS), 'MIDI OUT', fill='#dcf8f0', font=font(22 * SS, bold=True), anchor='mm')
 
     # 2. Step Monitor 6-channel VFD glass bay (right)
-    _draw_card(draw, 552, 461, 1264, 523, fill='#121317')
-    _draw_vfd_glass(draw, 558, 464, 1258, 520, accent='#332d3d', scanlines=True)
+    _draw_card(draw, 554, 461, 1264, 540, fill='#121317')
+    _draw_vfd_glass(draw, 558, 464, 1258, 538, accent='#332d3d', scanlines=True)
     slot_accents = ('#b78ce6', '#e9a94f', '#5bc8af', '#e9a94f', '#5bc8af', '#b78ce6')
     for i in range(6):
         sx = (566 + i * 112) * SS
@@ -255,18 +255,16 @@ def _render_grid_faceplate(widgets):
             draw.line((sx - 4, 468 * SS, sx - 4, 516 * SS), fill='#1e212a', width=2)
 
     # 3. Edit deck (bottom-left) & Entry/Pattern deck (bottom-right)
-    _draw_card(draw, 16, 526, 604, 596, fill='#111216')
-    draw.line((442 * SS, 535 * SS, 442 * SS, 588 * SS), fill='#252832', width=2)
-    _draw_card(draw, 608, 526, 1264, 596, fill='#111216')
-    draw.line((735 * SS, 535 * SS, 735 * SS, 588 * SS), fill='#252832', width=2)
+    _draw_card(draw, 16, 547, 543, 605, fill='#111216')
+    draw.line((449 * SS, 551 * SS, 449 * SS, 599 * SS), fill='#252832', width=2)
+    _draw_card(draw, 541, 543, 1267, 605, fill='#111216')
+    draw.line((651 * SS, 548 * SS, 651 * SS, 599 * SS), fill='#252832', width=2)
 
-    # Bottom engraved rail (y = 600..627)
-    draw.rectangle((4, 600 * SS, 1280 * SS - 5, 628 * SS - 5), fill='#0e0f13')
-    draw.line((4, 600 * SS, 1280 * SS - 5, 600 * SS), fill='#292c36', width=2)
+    # Bottom engraved rail (y = 608..627)
+    draw.rectangle((4, 608 * SS, 1280 * SS - 5, 628 * SS - 5), fill='#0e0f13')
+    draw.line((4, 608 * SS, 1280 * SS - 5, 608 * SS), fill='#292c36', width=2)
     _draw_bolt(draw, 16 * SS, 613 * SS, r=6 * SS)
     _draw_bolt(draw, 1264 * SS, 613 * SS, r=6 * SS)
-    draw.text((640 * SS, 613 * SS), 'TRACKBOY',
-              fill='#6b707e', font=font(10 * SS, bold=True), anchor='mm')
 
     # Paint all GRID wells + field captions cleanly at 2x (skip row_*, selected, top bar text)
     step_keys = {'pitch', 'velocity', 'gate', 'timing', 'roll_length', 'period'}
@@ -279,7 +277,7 @@ def _render_grid_faceplate(widgets):
                 continue
             x = int(field['cx']) * SS
             y = (int(field['cy']) - 86) * SS
-            size = round((10 + float(field.get('size', '1.5')) * 3) * SS)
+            size = 22 * SS
             draw.text((x, y), field['label'], fill='#' + field.get('color', 'a6abb8'), font=font(size), anchor='mm')
         elif kind in ('stepper', 'readout'):
             key = field['key']
@@ -298,16 +296,16 @@ def _paint_popup(frame, mode, widgets, x0, y0, w, h):
                                rail_top=False, rail_bot=False, bolts=False)
 
     # Panel title header bar (dark graphite with crisp top accent highlight)
-    draw.rectangle((2, 2, w * SS - 3, 42 * SS), fill='#1c1e25')
+    draw.rectangle((2, 2, w * SS - 3, 52 * SS), fill='#1c1e25')
     draw.line((2, 2, w * SS - 3, 2), fill='#6b568a', width=2)
-    draw.line((2, 42 * SS, w * SS - 3, 42 * SS), fill='#08090c', width=2)
+    draw.line((2, 42 * SS, w * SS - 3, 52 * SS), fill='#08090c', width=2)
     _draw_stripes(draw, 16 * SS, 13 * SS, height=16 * SS)
-    draw.text((54 * SS, 22 * SS), frame['title'].upper(), fill='#f2f4f8', font=font(18 * SS, bold=True), anchor='lm')
+    draw.text((54 * SS, 26 * SS), frame['title'].upper(), fill='#f2f4f8', font=font(22 * SS, bold=True), anchor='lm')
 
     if mode == 'Step':
-        _draw_card(draw, 10, 46, 428, 222, title='Note', accent='orchid', compact=True)
-        _draw_card(draw, 434, 46, 830, 222, title='Roll', accent='teal', compact=True)
-        _draw_card(draw, 836, 46, w - 10, 222, title='Cycle', accent='amber', compact=True)
+        _draw_card(draw, 10, 53, 428, 222, title='Note', accent='orchid', compact=True)
+        _draw_card(draw, 434, 53, 830, 222, title='Roll', accent='teal', compact=True)
+        _draw_card(draw, 836, 53, w - 10, 222, title='Cycle', accent='amber', compact=True)
         _draw_card(draw, 10, 228, w - 10, h - 8, fill='#101115')
     elif mode == 'Track':
         draw.rectangle((12 * SS, 48 * SS, (w - 12) * SS, 98 * SS), fill='#16181e', outline='#282b34', width=2)
@@ -315,8 +313,8 @@ def _paint_popup(frame, mode, widgets, x0, y0, w, h):
         # Brushed MIDI Out signal badge
         draw.rounded_rectangle((24 * SS, 118 * SS, 178 * SS, 188 * SS), radius=5 * SS,
                                fill='#0c1b18', outline='#4aa893', width=2)
-        draw.text((40 * SS, 140 * SS), 'TRACK OUT', fill='#7ce0c8', font=font(11.5 * SS, bold=True), anchor='lm')
-        draw.text((40 * SS, 166 * SS), 'MIDI', fill='#f2f9f7', font=font(20 * SS, bold=True), anchor='lm')
+        draw.text((40 * SS, 140 * SS), 'TRACK OUT', fill='#7ce0c8', font=font(22 * SS, bold=True), anchor='lm')
+        draw.text((40 * SS, 166 * SS), 'MIDI', fill='#f2f9f7', font=font(22 * SS, bold=True), anchor='lm')
         draw.line((182 * SS, 153 * SS, 220 * SS, 153 * SS), fill='#7ce0c8', width=4)
         draw.polygon(((212 * SS, 146 * SS), (225 * SS, 153 * SS), (212 * SS, 160 * SS)), fill='#7ce0c8')
 
@@ -326,14 +324,14 @@ def _paint_popup(frame, mode, widgets, x0, y0, w, h):
         _draw_card(draw, 12, 502, w - 12, h - 8, fill='#101115')
     else:
         draw.rectangle((12 * SS, 48 * SS, (w - 12) * SS, 98 * SS), fill='#16181e', outline='#282b34', width=2)
-        _draw_card(draw, 12, 104, w - 12, 186, title='Scale', accent='orchid', compact=True)
+        _draw_card(draw, 12, 104, w - 12, 191, title='Scale', accent='orchid', compact=True)
         _draw_card(draw, 12, 192, w - 12, 286, title='Euclid', accent='teal', compact=True)
         _draw_card(draw, 12, 292, w - 12, 492, title='Tools & Pattern Copy', accent='amber', compact=True)
         _draw_vfd_glass(draw, 376, 434, w - 24, 480, accent='#e9a94f', scanlines=False)
-        draw.text((390 * SS, 449 * SS), 'Generate fills track steps.',
-                  fill='#cfd4df', font=font(13 * SS), anchor='lm')
-        draw.text((390 * SS, 467 * SS), 'MIDI mode enables trig cycles.',
-                  fill='#cfd4df', font=font(13 * SS), anchor='lm')
+        draw.text((390 * SS, 447 * SS), 'Generate fills track steps.',
+                  fill='#cfd4df', font=font(22 * SS), anchor='lm')
+        draw.text((390 * SS, 471 * SS), 'MIDI mode enables trig cycles.',
+                  fill='#cfd4df', font=font(22 * SS), anchor='lm')
         _draw_card(draw, 12, 502, w - 12, h - 8, fill='#101115')
 
     _paint_fields_2x(draw, widgets, x0, y0, include_selected=(mode == 'Step'))
@@ -347,16 +345,16 @@ def _render_guide_faceplate(widgets):
     draw.line((2, 42 * SS, 1278 * SS - 2, 42 * SS), fill='#08090c', width=2)
     _draw_stripes(draw, 24 * SS, 13 * SS, height=16 * SS)
     draw.text((64 * SS, 22 * SS), 'TRACKBOY  /  QUICK GUIDE', fill='#f2f4f8',
-              font=font(18 * SS, bold=True), anchor='lm')
-    _draw_card(draw, 16, 52, 615, 496, title='MPC touch', accent='orchid', header_h=32, title_size=16)
-    _draw_card(draw, 627, 52, 1264, 496, title='Mac keyboard  /  helper 0.4.0', accent='teal', header_h=32, title_size=16)
-    _draw_card(draw, 16, 508, 1264, 592, title='Native mode', accent='amber', header_h=32, title_size=16)
+              font=font(22 * SS, bold=True), anchor='lm')
+    _draw_card(draw, 16, 52, 615, 496, title='MPC touch', accent='orchid', header_h=32, title_size=22)
+    _draw_card(draw, 627, 52, 1264, 496, title='Mac keyboard  /  helper 0.4.0', accent='teal', header_h=32, title_size=22)
+    _draw_card(draw, 16, 508, 1264, 592, title='Native mode', accent='amber', header_h=32, title_size=22)
     for kind, field in widgets:
         if kind != 'text':
             continue
         x, y = int(field['cx']), int(field['cy']) - 86
         colour = field.get('color', 'edf0f7')
-        size = round((10 + float(field.get('size', '3')) * 3) * SS)
+        size = 22 * SS
         draw.text((x * SS, y * SS), field['label'], fill='#' + colour,
                   font=font(size, bold=colour in ('cda9f4', '85e8d0')), anchor='lm')
     return base.convert('RGB').resize((1280, 628), Image.Resampling.LANCZOS)
@@ -396,12 +394,7 @@ def _draw_button(w, h, label, variant='neutral', active=False):
         bar_w = min(18 * SS, max(8 * SS, W // 5))
         draw.line((rad + 6, 8, rad + 6 + bar_w, 8), fill=led, width=3)
 
-    base_size = 18 if variant == 'teal' else 14.5
-    if label in ('1', '2', '3', '4'):
-        base_size = 16
-    sz = base_size * SS
-    while font(sz, bold=True).getlength(label) > W - 16 * SS and sz > 10 * SS:
-        sz -= SS
+    sz = 22 * SS
     draw.text((W / 2, H / 2), label, fill='#f5f7fa' if active else '#dfe3ec', font=font(sz, bold=True), anchor='mm')
     return im.convert('RGB').resize((w, h), Image.Resampling.LANCZOS)
 
@@ -425,9 +418,7 @@ def _draw_segment(w, h, label, active=False, accent='#b78ce6'):
     else:
         draw.line((4 * SS, 4, W - 4 * SS, 4), fill='#2a2d37', width=2)
 
-    sz = 14.5 * SS
-    while font(sz, bold=True).getlength(label) > W - 10 * SS and sz > 9.5 * SS:
-        sz -= SS
+    sz = 22 * SS
     draw.text((W / 2, H / 2 + (1 if active else 0)), label,
               fill='#f5f7fa' if active else '#a2a7b5', font=font(sz, bold=True), anchor='mm')
     return im.convert('RGB').resize((w, h), Image.Resampling.LANCZOS)
@@ -527,9 +518,24 @@ def _render_sounds_tile():
     return img.convert('RGB').resize((width, height), Image.Resampling.LANCZOS)
 
 
+def _render_trackedit_icon():
+    image = Image.new('RGBA', (128, 128))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((1, 1, 126, 126), fill='#523779', outline='#cda9f4', width=4)
+    for row in range(3):
+        for col in range(3):
+            x, y = 25 + col * 27, 30 + row * 24
+            colour = '#5bc8af' if (col, row) == (0, 1) else '#805ba8'
+            draw.rounded_rectangle((x, y, x + 22, y + 18), radius=3, fill=colour)
+    draw.polygon(((36, 56), (71, 56), (71, 43), (100, 64), (71, 85),
+                  (71, 72), (36, 72)), fill='white')
+    return image.resize((64, 64), Image.Resampling.LANCZOS)
+
+
 browser_images = skin / 'browser_images'
 browser_images.mkdir(exist_ok=True)
 _render_sounds_tile().save(browser_images / 'soundsmode.png', optimize=True)
+_render_trackedit_icon().save(browser_images / 'trackedit.png', optimize=True)
 
 # Parse layout tabs once for background generation and popup/rule splicing.
 layout = []
@@ -702,6 +708,51 @@ for _, page in pages:
             target['handle remapping']['map'] = [m for m in target['handle remapping']['map'] if m['key'] != 'Popup']
             page.append(target)
 
+# The grid uses the derived touch and passive-label definitions above.
+# Drop the original combined list definitions with their label over the button.
+list_originals = {original for original, _ in variants}
+definitions[:] = [definition for definition in definitions if definition['key'] not in list_originals]
+
+# Let values use the full gap between the larger arrow buttons.
+for key, definition in defs.items():
+    if not key.startswith('shStepText_'):
+        continue
+    focus, value = definition['componentsData']
+    value['bounds']['bounds'] = focus['bounds']['bounds']
+    value['componentData']['data']['textStyle']['justification'] = 'horizontallyCentred verticallyCentred'
+
+# Range values can span three-digit endpoints. Draw them above the arrows
+# while keeping the same central tap, wheel focus and parameter bindings.
+range_captions = {f'Parameter {params["page"]}': 'Rows range',
+                  f'Parameter {params["group"]}': 'Tracks range'}
+for _, page in pages:
+    for placed in list(page):
+        key = placed['componentData']['type']
+        if not key.startswith('shStepText_'):
+            continue
+        mapping = {item['key']: item['value'] for item in placed['handle remapping']['map']}
+        if mapping['Data'] not in range_captions:
+            continue
+        definition = defs[key]
+        focus, value = definition['componentsData']
+        tap_key = key + '_range'
+        if tap_key not in defs:
+            tap = deepcopy(definition)
+            tap['componentsData'] = [deepcopy(focus)]
+            definitions.append({'key': tap_key, 'value': tap})
+            defs[tap_key] = tap
+        placed['componentData']['type'] = tap_key
+        caption = deepcopy(value)
+        caption['componentData']['name'] = range_captions[mapping['Data']]
+        x, y, _, _ = map(int, placed['bounds']['bounds'].split())
+        caption['bounds']['bounds'] = f'{x + 11} {y - 25} 90 26'
+        caption['handle remapping']['map'] = [{'key': 'Text', 'value': mapping['Text']}]
+        caption['bounds']['additionalInvalidatingHandles'] = placed['bounds']['additionalInvalidatingHandles']
+        background = next(part for part in page if part['componentData']['name'] == 'Mode'
+                          and part['bounds']['additionalInvalidatingHandles'] ==
+                          caption['bounds']['additionalInvalidatingHandles'])
+        page.insert(page.index(background) + 1, caption)
+
 # Tap-to-edit bottom readouts: NOTE, VEL, GATE, TIMING, ROLL and CYCLE become touch + data-wheel
 # targets that edit the same parameter as the Step popup stepper. They reuse the stepper's own
 # "Mouse Down -> Q-Link" action (tap, then drag) and Focus child, so the wheel follows the focus.
@@ -758,8 +809,8 @@ def _draw_bridge_banner(w=1050, h=24):
     _draw_stripes(draw, (w - 24) * SS, 5 * SS, height=13 * SS, colors=('#e9a94f', '#ffd285', '#e9a94f'))
     draw.text(
         ((w // 2) * SS, (h // 2) * SS),
-        'BRIDGE NOT FOUND  —  MIDI FALLBACK MODE   (INSTALL CLIP-BRIDGE FOR NATIVE CLIPS)',
-        fill='#ffe2ad', font=font(12 * SS, bold=True), anchor='mm',
+        'CLIP BRIDGE UNAVAILABLE  ·  MIDI MODE',
+        fill='#ffe2ad', font=font(22 * SS, bold=True), anchor='mm',
     )
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
@@ -872,6 +923,16 @@ for _, page in pages:
             f'IndexedEnabling/{int(state == "on")}/2/Parameter {params["select_mode"]}')
         page.insert(page.index(target), indicator)
 
+# Keep radio captions and their value strings tied to the locked VST parameters.
+enum_keys = {field['key'] for widgets in layout for kind, field in widgets if kind == 'enum_h'}
+page = tui['pageData']
+page['replacementStrings'] = [
+    {'key': f'Parameter {index}', 'value': param['options']}
+    for index, param in enumerate(parameters) if param['key'] in enum_keys
+]
+tui['pageData'] = {key: page[key] for key in
+                   ('version', 'componentDefinitions', 'replacementStrings', 'info', 'tabs')}
+
 tui_path.write_text(json.dumps(tui, indent=2) + '\n')
 
 # 2x-supersampled buttons, segmented switches, and stepper arrow keycaps.
@@ -894,7 +955,7 @@ for key, label in button_labels:
 
 seg_labels = {
     'track_page': ('TRACK', 'TOOLS'),
-    'advance_mode': ('HOLD', 'ADVANCE'),
+    'advance_mode': ('HOLD', 'ADV'),
     'key_scope': ('TRACK', 'GLOBAL'),
     'eu_layer': ('OVER', 'LAYER'),
     'bridge_mode': ('NATIVE', 'MIDI'),
@@ -914,7 +975,7 @@ for image in [p for name in ('advance_mode', 'mute', 'follow', 'audition', 'key_
     name, idx = match[1], int(match[2])
     labels = seg_labels.get(name, ('OFF', 'ON'))
     label = labels[idx] if idx < len(labels) else ('ON' if idx else 'OFF')
-    accent = ('#5bc8af' if label in ('ON', 'GLOBAL', 'ADVANCE', 'NATIVE') else
+    accent = ('#5bc8af' if label in ('ON', 'GLOBAL', 'ADV', 'NATIVE') else
               '#e9a94f' if label in ('SCALE', 'FIXED', 'MIDI') else '#b78ce6')
     _draw_segment(sw, sh, label, active=active, accent=accent).save(image)
 

@@ -21,6 +21,8 @@ On its own TrackBoy sequences over MIDI. With the optional Clip Bridge addin it 
 - Optional native clip editing through `mpc-clip-bridge`
 - Automatic MIDI fallback, with a top-bar warning banner when the bridge is not connected
 
+TrackBoy 1.2.0 has larger Grid, Guide and popup text and controls, plus a Track Edit icon on the MPC Main screen.
+
 ## Install
 
 Install TrackBoy from the OpenMPC Plugin Manager or download **1.1.1**. [TrackBoy catalogue page](https://open-mpc.github.io/p/trackboy.html) · [Plugin Manager setup](https://open-mpc.github.io/install.html) · [TrackBoy 1.1.1](https://github.com/stampman3000-jpg/trackboy/releases/tag/v1.1.1)
@@ -98,11 +100,11 @@ MPC_CLIP_BRIDGE=/path/to/mpc-clip-bridge \
 
 `./mpc/build.sh` copies the Open MPC VST2 wrapper into `mpc/build/` and applies `mpc/vst2-loop.patch` there without modifying the SDK checkout. Pass `ARCH=armv7` or `ARCH=aarch64` to build a single target.
 
-Packaged release archives are written to `dist/`:
+Use `python3 mpc/stage.py --no-bridge` after building to package TrackBoy alone. Packaged archives are written to `dist/`.
 
-- `dist/TrackBoy-1.1.1-mpc-armv7.zip`
-- `dist/TrackBoy-1.1.1-mpc-aarch64.zip`
-- `dist/clip-bridge-1.1.1.zip` (combined companion archive produced by the source packager. The beta install guide uses Clip Bridge's standalone zips.)
+- `dist/TrackBoy-1.2.0-mpc-armv7.zip`
+- `dist/TrackBoy-1.2.0-mpc-aarch64.zip`
+- `dist/clip-bridge-1.2.0.zip` (combined companion archive produced by the source packager. The beta install guide uses Clip Bridge's standalone zips.)
 
 The skin uses Titillium Web from `$MPC_VST/tools/html_art/fonts`, passed through `TRACKERBOY_SKIN_FONT_DIR`.
 

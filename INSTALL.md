@@ -1,21 +1,21 @@
-# Installing TrackBoy (`1.1.1`)
+# Installing TrackBoy
 
-TrackBoy 1.1.1 ships as two architecture-specific plugin zips in the Open MPC portable catalogue layout. [TrackBoy 1.1.1](https://github.com/stampman3000-jpg/trackboy/releases/tag/v1.1.1)
+The local TrackBoy 1.2.0 build produces two archives in the Open MPC portable catalogue layout. For the previous published build, use the same steps with its archive name. [TrackBoy 1.1.1](https://github.com/stampman3000-jpg/trackboy/releases/tag/v1.1.1)
 
-1. **`TrackBoy-1.1.1-mpc-armv7.zip`** — Gen 1 MPC (32-bit ARM: MPC One, One+, Live, Live II, X, X SE, Key 37, Key 61). Verified on Gen 1 MPC One.
-2. **`TrackBoy-1.1.1-mpc-aarch64.zip`** — Gen 2 MPC (64-bit ARM: MPC One G2, XL, Live III, Key 37 G2). Untested on hardware.
+1. **`TrackBoy-1.2.0-mpc-armv7.zip`** — Gen 1 MPC (32-bit ARM: MPC One, One+, Live, Live II, X, X SE, Key 37, Key 61). The previous 1.1.1 build was verified on a Gen1 MPC One.
+2. **`TrackBoy-1.2.0-mpc-aarch64.zip`** — Gen 2 MPC (64-bit ARM: MPC One G2, XL, Live III, Key 37 G2). Untested on hardware.
 TrackBoy works standalone over MIDI. For native clip editing, get the standalone **Clip Bridge** addin for your MPC generation. [Clip Bridge install guide](https://github.com/stampman3000-jpg/mpc-clip-bridge#install)
 
 ---
 
 ## Step 1 — Install the TrackBoy VST2 Plugin
 
-Download the zip matching your MPC generation (`-mpc-armv7.zip` for Gen 1, `-mpc-aarch64.zip` for Gen 2) and unzip it. It unpacks to `TrackBoy-1.1.1/` containing `portable/Stampman3000 - VST - TrackBoy/`, `install.sh`, `uninstall.sh`, `mpc-plugin.json`, `INSTALL.md`, and `SHA256SUMS`.
+Download the zip matching your MPC generation (`-mpc-armv7.zip` for Gen 1, `-mpc-aarch64.zip` for Gen 2) and unzip it. It unpacks to `TrackBoy-1.2.0/` containing `portable/Stampman3000 - VST - TrackBoy/`, `install.sh`, `uninstall.sh`, `mpc-plugin.json`, `INSTALL.md`, and `SHA256SUMS`.
 
 ### Option A — Drag-and-drop onto SD card / SSD (MPC OS 3.10.1+, no SSH needed)
 
 1. Turn on **Enable Enhancements** and **External Plugin Support** under **Preferences → Enhancements**.
-2. Copy the folder `TrackBoy-1.1.1/portable/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD inside `VST2 Plugins/`.
+2. Copy the folder `TrackBoy-1.2.0/portable/Stampman3000 - VST - TrackBoy/` onto your MPC SD card or SSD inside `VST2 Plugins/`.
    - Result: `<drive>/VST2 Plugins/Stampman3000 - VST - TrackBoy/plugin.json` (plus `Plugin Skins/`, `VST/trackboy-arm32.so` or `VST/trackboy-arm64.so`, `version.xml`, `plugin-meta.xml`, `mpc-plugin.json`).
 3. Restart MPC if needed, then add **TrackBoy** from **External VST Plugins → Stampman3000**.
 
@@ -24,13 +24,13 @@ Download the zip matching your MPC generation (`-mpc-armv7.zip` for Gen 1, `-mpc
 1. Save any open project on your MPC.
 2. Copy the unpacked folder to `/tmp/` and run the included Open MPC installer:
    ```sh
-   scp -r TrackBoy-1.1.1 root@<MPC_IP>:/tmp/
-   ssh -t root@<MPC_IP> "sh /tmp/TrackBoy-1.1.1/install.sh"
+   scp -r TrackBoy-1.2.0 root@<MPC_IP>:/tmp/
+   ssh -t root@<MPC_IP> "sh /tmp/TrackBoy-1.2.0/install.sh"
    ```
    The installer verifies `SHA256SUMS` and CPU architecture, stops MPC, installs `portable/Stampman3000 - VST - TrackBoy/`, backs up and updates `MPC.settings`, and restarts MPC.
 3. To uninstall the plugin later:
    ```sh
-   ssh -t root@<MPC_IP> "sh /tmp/TrackBoy-1.1.1/uninstall.sh"
+   ssh -t root@<MPC_IP> "sh /tmp/TrackBoy-1.2.0/uninstall.sh"
    ```
 
 ---
