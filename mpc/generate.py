@@ -151,19 +151,20 @@ layout = [
 def popup_fields(mode, fields, gate=None):
     condition = f' gate={gate}' if gate else ''
     for x, y, width, label, key in fields:
-        layout.append(f'text cx={x} cy={y-34} label="{label}" size=1.65 color=a6abb8 when=screen_mode:{mode}{condition}')
-        layout.append(f'stepper cx={x} cy={y} w={max(150, width)} h=48 label="" key={key} tsize=22 tcolor=edf0f7 when=screen_mode:{mode}{condition}')
+        size = {"destination": 18, "scale": 17}.get(key, 22)
+        layout.append(f'text cx={x} cy={y-29} label="{label}" size=1.65 color=a6abb8 when=screen_mode:{mode}{condition}')
+        layout.append(f'stepper cx={x} cy={y} w={width} h=36 label="" key={key} tsize={size} tcolor=edf0f7 when=screen_mode:{mode}{condition}')
 
 
 def popup_buttons(mode, y, buttons):
     for x, width, label, key in buttons:
-        layout.append(f'button cx={x} cy={y} w={width} h=48 label="{label}" key={key} when=screen_mode:{mode}')
+        layout.append(f'button cx={x} cy={y} w={width} h=40 label="{label}" key={key} when=screen_mode:{mode}')
 
 
 def popup_switches(mode, switches):
     for x, y, width, label, key in switches:
-        layout.append(f'text cx={x} cy={y-34} label="{label}" size=1.65 color=a6abb8 when=screen_mode:{mode}')
-        layout.append(f'enum_h cx={x} cy={y} sw={width} sh=48 label="" key={key} when=screen_mode:{mode}')
+        layout.append(f'text cx={x} cy={y-29} label="{label}" size=1.65 color=a6abb8 when=screen_mode:{mode}')
+        layout.append(f'enum_h cx={x} cy={y} sw={width} sh=36 label="" key={key} when=screen_mode:{mode}')
 
 
 def grid_popups():
@@ -171,18 +172,18 @@ def grid_popups():
     # rows remain visible above Step, and tracks 1–3 beside Track and Tools.
     layout.extend([
         'frame x=16 y=398 w=1248 h=302 title="Step edit" when=screen_mode:Step',
-        'readout cx=1037 cy=424 w=184 h=28 label="" key=selected box=0 tsize=22 tcolor=edf0f7 when=screen_mode:Step',
-        'button cx=1202 cy=424 w=88 h=48 label="CLOSE" key=popup_close when=screen_mode:Step',
-        'text cx=1054 cy=554 label="Track cycles" size=1.3 color=a6abb8 when=screen_mode:Step',
+        'readout cx=1037 cy=421 w=184 h=28 label="" key=selected box=0 tsize=21 tcolor=edf0f7 when=screen_mode:Step',
+        'button cx=1202 cy=421 w=88 h=36 label="CLOSE" key=popup_close when=screen_mode:Step',
+        'text cx=1054 cy=526 label="Play on track cycles" size=1.3 color=a6abb8 when=screen_mode:Step',
     ])
     popup_fields("Step", (
-        (130, 516, 190, "Pitch", "pitch"), (341, 516, 190, "Velocity", "velocity"),
-        (130, 588, 190, "Gate", "gate"), (341, 588, 190, "Microtiming", "timing"),
-        (564, 516, 170, "Roll length", "roll_length"), (752, 516, 170, "Division", "rate"),
-        (564, 588, 170, "End velocity", "roll_end_velocity"),
-        (944, 516, 204, "Cycle period", "period"), (1154, 516, 204, "Offset", "offset"),
+        (130, 491, 190, "Pitch", "pitch"), (341, 491, 190, "Velocity", "velocity"),
+        (130, 560, 190, "Gate", "gate"), (341, 560, 190, "Microtiming", "timing"),
+        (564, 491, 170, "Roll length", "roll_length"), (752, 491, 170, "Division", "rate"),
+        (564, 560, 170, "End velocity", "roll_end_velocity"),
+        (967, 491, 166, "Cycle period", "period"), (1154, 491, 166, "Offset", "offset"),
     ))
-    popup_buttons("Step", 588, ((924 + i*87, 70, str(i+1), f"cycle_btn_{i+1}") for i in range(4)))
+    popup_buttons("Step", 560, ((924 + i*87, 70, str(i+1), f"cycle_btn_{i+1}") for i in range(4)))
     popup_buttons("Step", 656, (
         (92, 120, "REST", "clear"), (229, 130, "NOTE OFF", "off"),
         (379, 148, "RESET STEP", "defaults"), (1004, 136, "SEMI -1", "step_down"),
@@ -192,12 +193,12 @@ def grid_popups():
     for mode in ("Track", "Tools"):
         layout.extend([
             f'frame x=519 y=96 w=745 h=600 title="Track inspector" when=screen_mode:{mode}',
-            f'text cx=918 cy=122 label="Track" size=1.4 color=c4c8d4 when=screen_mode:{mode}',
-            f'stepper cx=1047 cy=122 w=180 h=48 label="" key=track_select tsize=22 tcolor=edf0f7 when=screen_mode:{mode}',
-            f'button cx=1201 cy=122 w=88 h=48 label="CLOSE" key=popup_close when=screen_mode:{mode}',
-            f'enum_h cx=685 cy=176 sw=130 sh=48 label="" key=track_page when=screen_mode:{mode}',
+            f'text cx=942 cy=120 label="Track" size=1.4 color=c4c8d4 when=screen_mode:{mode}',
+            f'stepper cx=1053 cy=120 w=151 h=36 label="" key=track_select tsize=19 tcolor=edf0f7 when=screen_mode:{mode}',
+            f'button cx=1201 cy=120 w=88 h=36 label="CLOSE" key=popup_close when=screen_mode:{mode}',
+            f'enum_h cx=685 cy=173 sw=130 sh=36 label="" key=track_page when=screen_mode:{mode}',
         ])
-        popup_buttons(mode, 641, ((1060, 116, "TRANSP -1", "track_down"), (1185, 116, "TRANSP +1", "track_up")))
+        popup_buttons(mode, 641, ((1067, 110, "TRANSP -1", "track_down"), (1186, 110, "TRANSP +1", "track_up")))
 
     popup_fields("Track", (
         (914, 266, 326, "Destination", "destination"), (1155, 266, 147, "Channel", "channel"),
@@ -210,21 +211,21 @@ def grid_popups():
         (900, 538, 61, "Audition", "audition"),
     ))
     popup_buttons("Track", 641, (
-        (599, 137, "COPY TRACK", "copy_track"), (748, 145, "PASTE TRACK", "paste_track"),
+        (588, 109, "COPY TRACK", "copy_track"), (707, 115, "PASTE TRACK", "paste_track"),
     ))
     # The grid and inspector share one sprite for this button.
-    layout.append('button cx=907 cy=641 w=164 h=48 label="CLEAR TRACK" key=clear_track when=screen_mode:Track')
+    layout.append('button cx=855 cy=641 w=155 h=42 label="CLEAR TRACK" key=clear_track when=screen_mode:Track')
 
     popup_fields("Tools", (
-        (643, 261, 224, "Scale", "scale"), (831, 261, 150, "Root", "root"),
-        (981, 261, 150, "Swing / global", "swing"), (1158, 261, 150, "Length", "length"),
-        (626, 357, 151, "Pulses", "eu_pulses"), (803, 357, 151, "Rotate", "eu_rotate"),
-        (980, 357, 151, "Base note", "eu_note"), (1157, 357, 151, "Velocity", "eu_velocity"),
+        (643, 252, 195, "Scale", "scale"), (812, 252, 130, "Root", "root"),
+        (981, 252, 150, "Swing / global", "swing"), (1158, 252, 150, "Length", "length"),
+        (626, 349, 151, "Pulses", "eu_pulses"), (803, 349, 151, "Rotate", "eu_rotate"),
+        (980, 349, 151, "Base note", "eu_note"), (1157, 349, 151, "Velocity", "eu_velocity"),
     ))
     popup_switches("Tools", (
-        (621, 478, 80, "Scale scope", "key_scope"), (809, 478, 64, "Scale notes", "input_scale"),
+        (621, 478, 68, "Scale scope", "key_scope"), (809, 478, 64, "Scale notes", "input_scale"),
         (1001, 478, 64, "Follow", "follow"),
-        (621, 558, 80, "Euclid mode", "eu_layer"), (809, 558, 74, "Mode", "bridge_mode"),
+        (621, 558, 68, "Euclid mode", "eu_layer"), (809, 558, 68, "Mode", "bridge_mode"),
     ))
     popup_buttons("Tools", 478, ((1159, 150, "GENERATE", "eu_generate"),))
     popup_buttons("Tools", 641, (
@@ -238,40 +239,40 @@ def grid_tab():
         'text cx=119 cy=99 label="TrackBoy" size=1.55 color=eef0f6',
         'text cx=535 cy=99 label="- / + Timing   R Roll   C Cycle" size=1.1 color=a6abb8',
         'text cx=1029 cy=99 label="H Hardware   M Mute" size=1.1 color=a6abb8',
-        'list x=72 y=116 w=1192 h=25 cols=8 rows=1 th=25 gap=2 key=head tsize=22 tcolor=edeff5 talign=center tx=2 ttw=140 when=screen_mode:Grid',
-        'list x=72 y=146 w=1192 h=399 cols=8 rows=16 th=24 gap=1 key=cell tsize=22 tcolor=d9dde6 tfont=Roboto tweight=regular talign=left tx=8 ttw=136 when=screen_mode:Grid',
+        'list x=72 y=116 w=1192 h=25 cols=8 rows=1 th=25 gap=2 key=head tsize=21 tcolor=edeff5 talign=center tx=2 ttw=140 when=screen_mode:Grid',
+        'list x=72 y=146 w=1192 h=399 cols=8 rows=16 th=24 gap=1 key=cell tsize=18 tcolor=d9dde6 tfont=Roboto tweight=regular talign=left tx=8 ttw=136 when=screen_mode:Grid',
     ])
     for row in range(16):
-        colour = "eef0f6" if row % 4 == 0 else "a6abb8"
-        layout.append(f'readout cx=40 cy={158 + row * 25} w=48 h=24 label="" key=row_{row+1} box=0 tsize=22 tcolor={colour} tfont=Roboto tweight=regular')
+        colour = "eef0f6" if row % 4 == 0 else "7c8291"
+        layout.append(f'readout cx=40 cy={158 + row * 25} w=48 h=22 label="" key=row_{row+1} box=0 tsize=19 tcolor={colour} tfont=Roboto tweight=regular')
     layout.extend([
-        'readout cx=98 cy=558 w=156 h=24 label="" key=selected box=0 tsize=22 tcolor=edf0f7',
-        'readout cx=358 cy=558 w=348 h=24 label="" key=port_status box=0 tsize=22 tcolor=a6abb8',
-        'stepper cx=255 cy=598 w=272 h=48 label="" key=destination tsize=22 tcolor=edf0f7 when=screen_mode:Grid',
-        'stepper cx=474 cy=598 w=150 h=48 label="" key=channel tsize=22 tcolor=edf0f7 when=screen_mode:Grid',
+        'readout cx=98 cy=559 w=156 h=22 label="" key=selected box=0 tsize=18 tcolor=edf0f7',
+        'readout cx=358 cy=559 w=348 h=22 label="" key=port_status box=0 tsize=16 tcolor=a6abb8',
+        'stepper cx=260 cy=590 w=300 h=36 label="" key=destination tsize=16 tcolor=edf0f7 when=screen_mode:Grid',
+        'stepper cx=474 cy=590 w=116 h=36 label="" key=channel tsize=16 tcolor=edf0f7 when=screen_mode:Grid',
     ])
     for i, (label, key) in enumerate((("NOTE", "pitch"), ("VEL", "velocity"), ("GATE", "gate"),
                                       ("TIMING", "timing"), ("ROLL", "roll_length"), ("CYCLE", "period"))):
         x = 622 + i * 112
-        layout.append(f'text cx={x} cy=560 label="{label}" size=1.12 color=b8becb')
-        layout.append(f'readout cx={x} cy=599 w=104 h=48 label="" key={key} box=0 tsize=22 tcolor=f1f3f8 when=screen_mode:Grid')
-    for x, width, label, key in ((44, 56, "COPY", "copy_step"), (105, 58, "PASTE", "paste_step"),
-                                  (166, 56, "UNDO", "undo"), (227, 56, "REDO", "redo"),
-                                  (304, 88, "CLR STEP", "clear"),
-                                  (400, 88, "CLR TRK", "clear_track"),
-                                  (496, 88, "SELECT", "select_mode")):
-        layout.append(f'button cx={x} cy=665 w={width} h=48 label="{label}" key={key} when=screen_mode:Grid')
+        layout.append(f'text cx={x} cy=559 label="{label}" size=1.12 color=b8becb')
+        layout.append(f'readout cx={x} cy=587 w=104 h=26 label="" key={key} box=0 tsize=19 tcolor=f1f3f8 when=screen_mode:Grid')
+    for x, width, label, key in ((47, 62, "COPY", "copy_step"), (114, 64, "PASTE", "paste_step"),
+                                  (180, 58, "UNDO", "undo"), (242, 58, "REDO", "redo"),
+                                  (319, 88, "CLR STEP", "clear"),
+                                  (419, 88, "CLR TRK", "clear_track"),
+                                  (519, 88, "SELECT", "select_mode")):
+        layout.append(f'button cx={x} cy=652 w={width} h=42 label="{label}" key={key} when=screen_mode:Grid')
     layout.extend([
-        'text cx=597 cy=629 label="ENTRY" size=1.1 color=a6abb8',
-        'enum_h cx=597 cy=665 sw=53 sh=48 key=advance_mode label="" when=screen_mode:Grid',
-        'text cx=729 cy=629 label="BY" size=1.1 color=a6abb8',
-        'stepper cx=729 cy=665 w=150 h=48 label="" key=advance_by tsize=22 tcolor=edf0f7 when=screen_mode:Grid',
-        'text cx=842 cy=629 label="ROWS" size=1.1 color=a6abb8',
-        'stepper cx=883 cy=665 w=150 h=48 label="" key=page tsize=22 tcolor=edf0f7 when=screen_mode:Grid',
-        'text cx=996 cy=629 label="TRKS" size=1.1 color=a6abb8',
-        'stepper cx=1037 cy=665 w=150 h=48 label="" key=group tsize=22 tcolor=edf0f7 when=screen_mode:Grid',
-        'text cx=1191 cy=629 label="PATTERN" size=1.1 color=a6abb8',
-        'stepper cx=1191 cy=665 w=150 h=48 label="" key=pattern tsize=22 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=670 cy=620 label="ENTRY" size=1.1 color=a6abb8',
+        'enum_h cx=670 cy=652 sw=60 sh=42 key=advance_mode label="" when=screen_mode:Grid',
+        'text cx=795 cy=620 label="BY" size=1.1 color=a6abb8',
+        'stepper cx=795 cy=652 w=110 h=36 label="" key=advance_by tsize=19 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=920 cy=620 label="ROWS" size=1.1 color=a6abb8',
+        'stepper cx=920 cy=652 w=128 h=36 label="" key=page tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=1056 cy=620 label="TRACKS" size=1.1 color=a6abb8',
+        'stepper cx=1056 cy=652 w=132 h=36 label="" key=group tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
+        'text cx=1194 cy=620 label="PATTERN" size=1.1 color=a6abb8',
+        'stepper cx=1194 cy=652 w=132 h=36 label="" key=pattern tsize=17 tcolor=edf0f7 when=screen_mode:Grid',
     ])
     grid_popups()
     # Q-Link columns (4 keys each, top to bottom): step note values | step roll + cycle | track setup | Euclid.
@@ -315,12 +316,12 @@ def guide_tab():
     for x, y, rows, colour in ((40, 112, touch, "cda9f4"), (650, 128, keyboard, "85e8d0")):
         for i, (key, meaning) in enumerate(rows):
             cy = y + i * (31 if x == 40 else 29) + 86
-            layout.append(f'text cx={x} cy={cy} label="{key}" size=4 color={colour}')
-            layout.append(f'text cx={x + (254 if x == 40 else 265)} cy={cy} label="{meaning}" size=4 color=edf0f7')
+            layout.append(f'text cx={x} cy={cy} label="{key}" size=3 color={colour}')
+            layout.append(f'text cx={x + (228 if x == 40 else 265)} cy={cy} label="{meaning}" size=3 color=edf0f7')
     layout.extend([
         'text cx=40 cy=557 label="SELECT resets on track or pattern change." size=2.5 color=a6abb8',
-        'text cx=650 cy=189 label="Track input REMOTE · Focus Remote Screen Viewer" size=2.3 color=a6abb8',
-        'text cx=42 cy=648 label="Use the MPC\'s own Undo / Redo for native clip edits." size=4 color=edf0f7',
+        'text cx=650 cy=189 label="Set track input to REMOTE; bring Remote Screen Viewer forward." size=2.3 color=a6abb8',
+        'text cx=42 cy=648 label="Use the MPC\'s own Undo / Redo for native clip edits." size=3 color=edf0f7',
         'qlinks "GUIDE" = -',
     ])
 

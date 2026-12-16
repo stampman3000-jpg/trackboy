@@ -30,7 +30,7 @@ select_button = next(c['componentData']['data'] for c in select_def['componentsD
                      if c['componentData']['type'] == 'Button')
 assert select_button['onImage'] == select_button['offImage'] == 'sh_select_touch.png'
 with Image.open(skin / 'sh_select_touch.png') as stouch:
-    assert stouch.mode == 'RGBA' and stouch.getpixel((0, 0))[3] == 1 and stouch.size == (88, 48)
+    assert stouch.mode == 'RGBA' and stouch.getpixel((0, 0))[3] == 1 and stouch.size == (88, 42)
 select_images = [c for c in page if c['componentData'].get('name') in ('SELECT off', 'SELECT on')]
 assert len(select_images) == 2
 for image in select_images:
@@ -50,15 +50,14 @@ with Image.open(skin / 'sh_btn_select_mode_SELECT_off.png') as select_off, \
      Image.open(skin / 'sh_btn_select_mode_SELECT_on.png') as select_on, \
      Image.open(skin / 'sh_btn_clear_CLR_STEP_off.png') as clear_off, \
      Image.open(skin / 'sh_seg_advance_mode_0_on.png') as hold_on:
-    assert select_off.size == select_on.size == clear_off.size == (88, 48)
+    assert select_off.size == select_on.size == clear_off.size == (88, 42)
     assert select_off.getpixel((5, 10)) == clear_off.getpixel((5, 10))
     assert select_on.getpixel((5, 10)) == hold_on.getpixel((5, 10))
 for key in ('destination', 'channel', 'advance_by', 'page', 'group', 'pattern'):
     for control in (key, f'{key}_prev', f'{key}_next'):
         hits = [c for c in page if grid_mode in c['bounds']['additionalInvalidatingHandles'] and
-                any(m['key'] == 'Data' and m['value'] == f'Parameter {params[control]}'
-                    for m in c['handle remapping']['map'])]
-        assert len(hits) == 1 and min(map(float, hits[0]['bounds']['bounds'].split()[2:])) >= 48, ('GRID', control)
+                any(m['value'] == f'Parameter {params[control]}' for m in c['handle remapping']['map'])]
+        assert len(hits) == 1 and float(hits[0]['bounds']['bounds'].split()[-1]) == 36, ('GRID', control)
 for key in ('pitch', 'velocity', 'gate', 'timing', 'roll_length', 'period'):
     hits = [c for c in page if c['componentData']['type'].startswith('shReadout') and
             c['handle remapping']['map'] == [{'key': 'Data', 'value': f'Parameter {params[key]}'}]]
@@ -157,7 +156,7 @@ for label, mode in (('Step', step_mode), ('Track', track_mode), ('Tools', tools_
     assert dock_taps == expected_taps, ('GRID', label)
     close = next(x for x in page if x['componentData']['name'] == 'CLOSE' and mode in x['bounds']['additionalInvalidatingHandles'])
     _, close_y, _, close_h = map(float, close['bounds']['bounds'].split())
-    assert 0 <= close_y - panel_y and close_y + close_h - panel_y <= 52
+    assert 0 <= close_y - panel_y and close_y + close_h - panel_y <= 43
 for mode in (track_mode, tools_mode):
     tabs = [c for c in page if mode in c['bounds']['additionalInvalidatingHandles'] and
             any(m['value'] == f'Parameter {params["track_page"]}' for m in c['handle remapping']['map'])]
